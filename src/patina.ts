@@ -83,7 +83,8 @@ export function agedSurfaceTSL(
   weather:AgeMaps,
   aggregate:T.Texture,
   walkway:boolean,
-  namePlate:boolean
+  namePlate:boolean,
+  fadedPaint?:any
 ){
   const direction=abs(normalWorldGeometry).toVar()
   const sideQ=select(direction.x.greaterThan(.7),vec2(atStation.z,atStation.y.negate()),vec2(atStation.x,atStation.y.negate()))
@@ -128,7 +129,7 @@ export function agedSurfaceTSL(
   const rust=texture(weather.oxide,q.mul(vec2(.445,.42))).rgb.toVar()
   const worn=smoothstep(.47,.99,shadeMap)
   const fadedBase=mix(original,vec3(dot(original,vec3(.26,.6,.14))),.43)
-  const faded=pow(max(fadedBase,vec3(.001)),vec3(.84)).mul(vec3(.89,.93,.887)).toVar()
+  const faded=(fadedPaint??pow(max(fadedBase,vec3(.001)),vec3(.84)).mul(vec3(.89,.93,.887))).toVar()
   const corrosion=clamp(float(.07).add(solid.mul(.84)).add(step(2.8,atStation.y).mul(.26)),0,.89).toVar()
   if(namePlate){
     paintLoss.mulAssign(.47)

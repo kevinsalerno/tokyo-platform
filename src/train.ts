@@ -4,6 +4,7 @@ import { group, rect, sheet, txt } from './stationArt'
 import { batchScene } from './batch'
 import { compressCanvases } from './compress'
 import { lightMaterials } from './materials'
+import { stationOccluders } from './occluders'
 import { nose, trainLength, trainSpeed } from './daylight'
 
 const silver=paint(0xc1c4c1,.39,.57)
@@ -181,6 +182,9 @@ export async function passingTrain(scene:T.Scene,probes:T.Data3DTexture) {
   })
   await compressCanvases([cars])
   lightMaterials(cars,probes,true)
+  const depth=stationOccluders(cars,true)
+  depth.visible=true
+  cars.add(depth)
   return (t:number)=>{
     const front=((t+7)%58)*trainSpeed-180
     cars.position.set(-5.99,0,front)

@@ -2,7 +2,8 @@ import { chromium } from 'playwright-core'
 import { createServer } from 'vite'
 import { resolve } from 'node:path'
 
-const server = await createServer({ server: {host:'127.0.0.1',port:5389, strictPort:true, watch:null, hmr:false} })
+// The offline tracer uses WebGLRenderer. Avoid the app's three/webgpu alias.
+const server = await createServer({ configFile:false,server: {host:'127.0.0.1',port:5389, strictPort:true, watch:null, hmr:false} })
 await server.listen()
 let browser
 try {

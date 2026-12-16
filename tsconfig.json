@@ -3,7 +3,7 @@
     "target": "ES2022", "lib": ["DOM", "ES2022", "DOM.Iterable"],
     "module": "ESNext", "moduleResolution": "Bundler",
     "strict": true, "skipLibCheck": true, "noEmit": true,
-    "types": ["vite/client"]
+    "types": ["vite/client", "@webgpu/types"]
   },
   "include": ["src","scripts/*.ts","vite.config.ts"]
 }

@@ -32,6 +32,7 @@ function geometryOf(group:T.Group,future:boolean) {
     // Area-average loss of reflectance to oxidation, spalling and ground cover.
     if(future&&!mat.userData.organic)tint.multiply(new T.Color(.71,.74,.62))
     const g=mesh.geometry, pos=g.attributes.position,col=g.attributes.color
+    const palette=mat.userData.palette as number[]
     const ix=g.index
     const n=ix?.count??pos.count
     for(let k=0;k<n;k+=3) {
@@ -41,7 +42,10 @@ function geometryOf(group:T.Group,future:boolean) {
       c.fromBufferAttribute(pos,ix?.getX(k+2)??k+2)
       if(p.subVectors(b,a).cross(q.subVectors(c,a)).lengthSq()<(em ? .0000003 : .000016)) continue
       albedo.copy(tint)
-      if(painted)albedo.multiplyScalar(1-.052*g.attributes.uv.getY(j))
+      if(painted){
+        const off=g.attributes.normal.array[4*j+3]*5
+        albedo.multiplyScalar(1-.052*palette[off+3]).multiply(new T.Color().fromArray(palette,off))
+      }
       if(col)albedo.multiply(new T.Color().fromBufferAttribute(col,j))
       positions.push(a.x,a.y,a.z,b.x,b.y,b.z,c.x,c.y,c.z)
       for(let i=0;i<3;i++)finishes.push(albedo.r,albedo.g,albedo.b,em)

@@ -1,4 +1,4 @@
-import { abs, clamp, dot, exp, float, fract, max, mix, pow, smoothstep, sqrt, step, uv, vec3 } from 'three/tsl'
+import { abs, attribute, clamp, dot, exp, float, fract, max, mix, pow, smoothstep, sqrt, step, uv, vec3 } from 'three/tsl'
 
 // Relative optical thickness of the plant tissue. The four squares in the
 // grass atlas hold ivy, broad leaves, ferns and clumps of individual blades.
@@ -20,7 +20,7 @@ export function leafThicknessTSL(finish:string, sampledDiffuseColor:any){
       const twig=smoothstep(-.005,.04,sampledDiffuseColor.g.sub(sampledDiffuseColor.r)).oneMinus()
       return float(1.04).sub(smoothstep(.04,.45,sampledDiffuseColor.g).mul(.51)).add(twig.mul(4))
     }
-    case 'riverGrass':return mix(float(1.48),float(.49),uv().y)
+    case 'riverGrass':return mix(float(1.48),float(.49),attribute('bladeHeight','float'))
     case 'pond':return uv().x
     case 'windfall':return float(.86)
     default:return null
