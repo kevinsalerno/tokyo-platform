@@ -545,7 +545,7 @@ export function releaseUploadedCpuMemory(
     if (!g.boundingSphere && g.attributes.position) g.computeBoundingSphere()
     for (const attr of [...Object.values(g.attributes), g.index]) {
       if (!attr || !('array' in attr) || !attr.array || attr.array.byteLength === 0) continue
-      if ((attr as T.BufferAttribute).usage !== T.StaticDrawUsage) continue
+      if ((attr as T.BufferAttribute).usage === T.DynamicDrawUsage) continue
       const ba = backend.getBufferAttribute(attr)
       if (!backend.get(ba)?.buffer) continue
       const Ctor = attr.array.constructor as new (len: number) => T.TypedArray

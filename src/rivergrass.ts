@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { attribute, cos, positionLocal, sin, vec3 } from 'three/tsl'
+import { cos, positionLocal, sin, uv, vec3 } from 'three/tsl'
 import { random } from './parts'
 import { yieldPage } from './startup'
 import { breeze } from './patina'
@@ -7,8 +7,7 @@ import { breeze } from './patina'
 // Flexible leaves of pondweed growing between the sleepers. Bend the tips
 // along the track, keep the root end tucked below the uneven ballast.
 export function currentTSL(){
-  const height=attribute('bladeHeight','float')
-  const t=height.mul(height)
+  const t=uv().y.mul(uv().y)
   const phase=positionLocal.z.mul(2.1).add(breeze.mul(1.66)).add(positionLocal.x.mul(.71))
   return positionLocal.add(vec3(t.mul(.032).mul(sin(phase)),0,t.mul(.046).mul(cos(phase.mul(.75)))))
 }
@@ -17,7 +16,7 @@ export async function riverGrass(root:T.Group){
   const rng=random(401238)
   const range=(a:number,b:number)=>a+rng()*(b-a)
   const {sin,cos,PI}=Math
-  const p:number[]=[],rgb:number[]=[],heights:number[]=[],ix:number[]=[]
+  const p:number[]=[],rgb:number[]=[],uv:number[]=[],ix:number[]=[]
   const colors=[0x718f24,0xb7c951,0x6f9221,0x99b630,0x458b34,0x98bc42].map(c=>new T.Color(c))
   function clump(x:number,z:number,height:number){
     const base=colors[Math.floor(rng()*colors.length)]
@@ -43,19 +42,13 @@ export async function riverGrass(root:T.Group){
         const y=-1.391+h*t*(1-.68*curl*t*t)
         const size=w*(.4+.64*sin(PI*t))*(1-t**5)
         const start=p.length/3
-        // Both edges meet at the tip. Only the first vertex there belongs
-        // to a non-degenerate triangle. Keep its original colour and normal.
-        const tip=k===sections
-        for(let edge=-1;edge<=(tip?-1:1);edge+=2){
+        for(const edge of [-1,1]){
           p.push(u-sin(b)*size*edge,y,v+cos(b)*size*edge)
           const f=brightness*(.18+1.21*t)*(.91+.16*edge)
           rgb.push(base.r*f,base.g*f,base.b*f)
-          heights.push(t)
+          uv.push(edge,t)
         }
-        if(k){
-          ix.push(start-2,start,start-1)
-          if(!tip)ix.push(start-1,start,start+1)
-        }
+        if(k)ix.push(start-2,start,start-1,start-1,start,start+1)
       }
     }
   }
@@ -84,7 +77,7 @@ export async function riverGrass(root:T.Group){
   await yieldPage()
   const g=new T.BufferGeometry()
   g.setAttribute('position',new T.Float32BufferAttribute(p,3))
-  g.setAttribute('bladeHeight',new T.Float32BufferAttribute(heights,1))
+  g.setAttribute('uv',new T.Float32BufferAttribute(uv,2))
   g.setAttribute('color',new T.Float32BufferAttribute(rgb,3))
   g.setIndex(ix)
   g.computeVertexNormals()

@@ -1,35 +1,46 @@
-// The front reaches the skyline first. Both films store view depth in alpha
-// so rubble and leaves catch the same edge as the intact surfaces.
-export const timeFront=/* wgsl */`
-@group(0) @binding(1) var present: texture_2d<f32>;
-@group(0) @binding(2) var ruins: texture_2d<f32>;
-@group(0) @binding(3) var erosion: texture_2d<f32>;
-@group(0) @binding(4) var linearSampler: sampler;
-@group(0) @binding(5) var repeatSampler: sampler;
+import type * as T from 'three'
+import {
+  Fn, abs, exp, float, length, max, min, mix, sRGBTransferOETF, sin, smoothstep,
+  texture, vec2, vec3, vec4
+} from 'three/tsl'
 
-@fragment fn crossing(v: Vertex) -> @location(0) vec4f {
-  let st=flip(v.uv);
-  let a=textureSample(present,linearSampler,flip(st));
-  let b=textureSample(ruins,linearSampler,flip(st));
-  let u=(st-0.5)*vec2f(1.78,1);
-  let terrain=max(0.0,min(a.a,b.a));
-  let farField=1.0-exp(terrain*(-0.117));
-  let local=textureSample(erosion,repeatSampler,u*0.59+vec2f(f.time*0.04,f.time*0.012)).r;
-  let edge=textureSample(erosion,repeatSampler,u*2.8-vec2f(f.time*0.02,f.time*0.1)).r;
-  let travel=mix(-0.28,1.31,f.age);
-  let span=(1.0-farField)*0.72+length(u)*0.18+(local-0.5)*0.22+(edge-0.5)*0.085+0.045;
-  let x=travel-span;
-  let weight=smoothstep(-0.145,0.145,x);
-  let glow=exp(abs(x)*(-16.0));
-  let rim=exp(abs(x)*(-66.0));
-  let shift=(0.5-st)*(glow*0.041+rim*0.018)*(local+0.8);
-  let before=textureSample(present,linearSampler,flip(st+shift)).rgb;
-  let after=textureSample(ruins,linearSampler,flip(st-shift)).rgb;
-  var c=mix(before,after,weight);
-  c.r=mix(c.r,a.r,glow*0.43*(1.0-weight));
-  c.b=mix(c.b,b.b,glow*0.43*weight);
-  c+=vec3f(1,0.68,0.27)*(glow*0.41+rim*0.51)*(0.22+edge*0.8);
-  c+=vec3f(0.055,0.081,0.093)*sin(f.age*3.141592653589793)*(local+0.65);
-  return vec4f(encode(max(c,vec3f(0))),1);
+// The front reaches the skyline first and then runs down the platform. Both
+// frames store view distance in alpha, so foreground rubble and leaves catch
+// the same advancing edge as the corresponding intact surfaces.
+export function createTimeFrontTSL(
+  st:any,
+  rtUV:(u:any)=>any,
+  present:T.Texture,
+  ruins:T.Texture,
+  erosion:T.Texture,
+  age:any,
+  time:any
+){
+  return Fn(()=>{
+    const a=texture(present,rtUV(st))
+    const b=texture(ruins,rtUV(st))
+    const q=st.sub(.5)
+    const u=q.mul(vec2(1.78,1))
+    const terrain=max(0,min(a.a,b.a))
+    const farField=exp(terrain.mul(-.117)).oneMinus()
+    const d=length(u)
+    const local=texture(erosion,u.mul(.59).add(vec2(time.mul(.04),time.mul(.012)))).r
+    const edge=texture(erosion,u.mul(2.8).sub(vec2(time.mul(.02),time.mul(.1)))).r
+    const travel=mix(float(-.28),float(1.31),age)
+    const span=farField.oneMinus().mul(.72).add(d.mul(.18)).add(local.sub(.5).mul(.22)).add(edge.sub(.5).mul(.085)).add(.045)
+    const x=travel.sub(span)
+    const f=smoothstep(-.145,.145,x)
+    const glow=exp(abs(x).mul(-16))
+    const rim=exp(abs(x).mul(-66))
+    const shift=vec2(.5).sub(st).mul(glow.mul(.041).add(rim.mul(.018))).mul(local.add(.8))
+    const before=texture(present,rtUV(st.add(shift))).rgb
+    const after=texture(ruins,rtUV(st.sub(shift))).rgb
+    const c=mix(before,after,f).toVar()
+    c.r.assign(mix(c.r,a.r,glow.mul(.43).mul(f.oneMinus())))
+    c.b.assign(mix(c.b,b.b,glow.mul(.43).mul(f)))
+    c.addAssign(vec3(1,.68,.27).mul(glow.mul(.41).add(rim.mul(.51))).mul(float(.22).add(edge.mul(.8))))
+    c.addAssign(vec3(.055,.081,.093).mul(sin(age.mul(Math.PI))).mul(local.add(.65)))
+    const srgb:any=sRGBTransferOETF(max(c,vec3(0)))
+    return vec4(srgb,1)
+  })()
 }
-`
