@@ -1,11 +1,11 @@
 import * as T from 'three'
 import { EnvironmentNode, MeshStandardNodeMaterial, PhysicalLightingModel, type Node } from 'three/webgpu'
 import {
-  Discard, Fn, If, abs, attribute, cameraViewMatrix, cameraWorldMatrix, clamp, diffuseColor, diffuseContribution, dot,
+  Discard, Fn, If, abs, attribute, cameraViewMatrix, cameraWorldMatrix, clamp, diffuseColor, dot,
   exp, float, floor, fract, fwidth, mat3, materialEmissive, materialEnvIntensity,
   materialMetalness, materialReference, materialRoughness, max, min, mix, mod, normalView, normalWorld,
   normalWorldGeometry, normalize, pmremTexture, positionViewDirection, positionWorld,
-  pow4, roughness, select, sign, sin, smoothstep, specularColorBlended, step, texture, texture3D, uv, varying, vec2, vec3, vec4
+  pow4, roughness, select, sign, sin, smoothstep, step, texture, texture3D, uv, varying, vec2, vec3, vec4, wgslFn
 } from 'three/tsl'
 import { cells, origin, pitch, trainLength, nose, sunDir, summerSun } from './daylight'
 import { reflectionFloor } from './waterline'
@@ -15,7 +15,15 @@ import { leafDirectScatterTSL, leafOpticalTSL, leafThicknessTSL } from './foliag
 import { scuffMap, surface } from './surface'
 import { transit, reveal, collapse } from './transit'
 import { agedSurfaceTSL, applyReliefNormalTSL, flutterTSL, type AgeMaps } from './patina'
-import { paintLobes, paintWear, readPaint } from './paint'
+
+// Decode before interpolation. (b + b/255)/256 avoids the rounding error
+// of multiplying an 8-bit value by the nearest f32 reciprocal of 255.
+const readPaint=wgslFn(`
+fn readPaint(alpha: f32) -> vec2f {
+  let bits = u32(round(alpha * 65535.0));
+  let b = vec2f(f32(bits & 255u), f32(bits >> 8u));
+  return (b + b / 255.0) / 256.0;
+}`)
 
 export async function loadProbes(future=false) {
   const response=await fetch(import.meta.env.BASE_URL+(future?'afterlight.bin':'daylight.bin'))
@@ -139,26 +147,13 @@ class StationLightingModel extends PhysicalLightingModel {
   }
 
   direct(lightData:any,builder:any){
+    super.direct(lightData,builder)
     const {reflectedLight,lightDirection,lightColor}=lightData
     if(this.leafOpt){
-      super.direct(lightData,builder)
       reflectedLight.directDiffuse.addAssign(
         leafDirectScatterTSL(normalView,positionViewDirection,lightDirection,lightColor,
           this.leafOpt.transmission,this.leafOpt.opticalDepth)
       )
-    }else{
-      // One sun. Initialize both accumulators outside the branch so unlit
-      // fragments keep their indirect light and skip all five shadow taps.
-      reflectedLight.directDiffuse.assign(vec3(0))
-      reflectedLight.directSpecular.assign(vec3(0))
-      const nl=dot(normalView,lightDirection).clamp().toVar()
-      If(nl.greaterThan(0),()=>{
-        const irradiance=lightColor.mul(nl).toVar()
-        const lobes=(paintLobes(normalView,positionViewDirection,lightDirection,nl,
-          roughness,specularColorBlended) as Node<'vec4'>).toVar()
-        reflectedLight.directDiffuse.addAssign(irradiance.mul(diffuseContribution.mul(1/Math.PI)).mul(lobes.w))
-        reflectedLight.directSpecular.addAssign(irradiance.mul(lobes.rgb).mul(this.multiScatteringCompensation))
-      })
     }
     if(!this.opts.moving && !this.opts.weather){
       // The fixed shadow map excludes the moving train. Intersect the key light
@@ -173,11 +168,6 @@ class StationLightingModel extends PhysicalLightingModel {
       reflectedLight.directDiffuse.mulAssign(shadeTrain)
       reflectedLight.directSpecular.mulAssign(shadeTrain)
     }
-  }
-
-  ambientOcclusion(builder:any){
-    // Batched paint has no AO texture. Screen-space AO is applied later.
-    if(this.opts.finish!=='paint')super.ambientOcclusion(builder)
   }
 
   indirectSpecular(builder:any){
@@ -379,10 +369,13 @@ export class StationNodeMaterial extends MeshStandardNodeMaterial {
       const fine=texture(aggregate,uvPaint.mul(.78)).g
       const stains=texture(aggregate,uvPaint.mul(vec2(.21,.094))).g
       const cracks=texture(abrasions,uvPaint.mul(.4)).r
-      const worn=(paintWear(diffuseColor.rgb,roughVar,metalVar,positionWorld.y,
-        fine,stains,cracks) as Node<'vec4'>).toVar()
-      diffuseColor.rgb.assign(worn.rgb)
-      roughVar.assign(worn.w)
+      const baseGrime=smoothstep(.018,.51,abs(positionWorld.y)).oneMinus()
+      const patina=clamp(float(.86).add(min(.31,fine).mul(.84)).add(stains.sub(.11).mul(.66)),.54,1.23)
+      const pitting=smoothstep(.21,.52,fine.mul(1.2).add(stains.mul(.3)))
+      diffuseColor.rgb.mulAssign(patina.mul(float(.74).add(cracks.mul(.26))))
+      diffuseColor.rgb.mulAssign(float(1).sub(baseGrime.mul(float(.14).add(stains.mul(.46)))))
+      diffuseColor.rgb.assign(mix(diffuseColor.rgb,vec3(.106,.056,.027),pitting.mul(.4).mul(float(1).sub(metalVar.mul(.6)))))
+      roughVar.assign(clamp(roughVar.add(pitting.mul(.25)).add(cracks.oneMinus().mul(.22)),.08,.98))
     }
 
     if(finish==='pond' && weather){
