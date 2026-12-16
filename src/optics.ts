@@ -137,10 +137,7 @@ export function optics(renderer:WebGPURenderer, camera:T.PerspectiveCamera, curr
     era=after?1:0
     const sun=after?summerSun:sunDir
     const shadow=world.sun.shadow.matrix
-    const inv=camera.projectionMatrixInverse.elements
     const pe=camera.projectionMatrix.elements
-    currentVP.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse)
-    const moved=!currentVP.equals(previous)
     let jx=0,jy=0
     if(single){
       const [hx,hy]=HALTON[taaFrame++&7]
@@ -148,7 +145,18 @@ export function optics(renderer:WebGPURenderer, camera:T.PerspectiveCamera, curr
       jy=hy*2/frame.height
     }
 
-    // Frame layout in post.ts. Keep the unjittered camera for reprojection.
+    // Three updates matrixWorld during render. Snapshot the pose that produced
+    // this frame's depth, with an unjittered projection for history.
+    renderer.setRenderTarget(frame)
+    pe[8]=jx;pe[9]=jy
+    try{
+      renderer.render(world.scene,camera)
+    }finally{
+      pe[8]=0;pe[9]=0
+    }
+    const inv=camera.projectionMatrixInverse.elements
+    currentVP.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse)
+    const moved=!currentVP.equals(previous)
     camera.matrixWorld.toArray(data,0)
     previous.toArray(data,16)
     shadow.toArray(data,32)
@@ -180,10 +188,6 @@ export function optics(renderer:WebGPURenderer, camera:T.PerspectiveCamera, curr
     ;(after?still:transit.field.value).toArray(data,92)
     if(after)for(let i=0;i<ripples.length;i++)ripples[i].toArray(data,96+i*4)
     data[120]=inv[10];data[121]=inv[11];data[122]=inv[14];data[123]=inv[15]
-    pe[8]=jx;pe[9]=jy
-    renderer.setRenderTarget(frame)
-    renderer.render(world.scene,camera)
-    pe[8]=0;pe[9]=0
     if(after)reflected.draw(renderer,world.scene,camera,time)
     renderer.setRenderTarget(null)
     renderPost(era,single)

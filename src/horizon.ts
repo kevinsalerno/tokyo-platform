@@ -27,7 +27,7 @@ fn horizonTap(r: vec3f, n: vec3f) -> f32 {
   let z=-p.z;
   if(z>40){return vec2f(1,z);}
   let c=pixel(u);
-  let base=(u*2-1)*f.scale;
+  let base=viewRay(u);
   let stride=f.px*2*f.scale;
   let a=delta(c,base,stride,p,vec2f(1,0));
   let b=-delta(c,base,stride,p,vec2f(-1,0));

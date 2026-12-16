@@ -80,9 +80,9 @@ fn loadCurrent(c: vec2i) -> vec3f {
   let mean=m1/9.0;
   let width=pow(max(m2/9.0-mean*mean,vec3f(0)),vec3f(0.5))*1.25;
   let dilated=u+offset*f.px;
-  let p=vec3f((dilated*2.0-1.0-f.jitter)*f.scale*best,-best);
+  let p=vec3f(viewRay(dilated)*best,-best);
   let old=previousClip(p);
-  let velocity=dilated-f.jitter*0.5-(old.xy/max(old.w,0.0001)*0.5+0.5);
+  let velocity=dilated-(old.xy/max(old.w,0.0001)*0.5+sceneCenter());
   let uv=u-velocity;
   if(old.w>0.01 && all(uv>vec2f(0)) && all(uv<vec2f(1))){
     let h=clamp(compressColor(catmullRom(flip(uv))),mean-width,mean+width);

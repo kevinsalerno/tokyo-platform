@@ -14,7 +14,7 @@ export const lens=reproject+contact+beams+/* wgsl */`
 
 fn expose(u: vec2f,p: vec3f,c: vec3f) -> vec3f {
   let old=previousClip(p);
-  let velocity=u-(old.xy/old.w*0.5+0.5);
+  let velocity=u-(old.xy/old.w*0.5+sceneCenter());
   var smear=velocity*min(0.72,0.006/max(0.001,f.dt));
   let extent=length(smear/f.px);
   if(extent>=1 && old.w>=0.01){

@@ -11,8 +11,8 @@ fn traceWater(origin: vec3f, dir: vec3f, scale: vec2f) -> vec3f {
     let t = 0.018 + j * (0.042 + j * (0.011 + j * 0.00062));
     let a = origin + dir * t.x;
     let b = origin + dir * t.y;
-    let ua = a.xy * scale / max(-a.z, 0.05) + 0.5;
-    let ub = b.xy * scale / max(-b.z, 0.05) + 0.5;
+    let ua = a.xy * scale / max(-a.z, 0.05) + sceneCenter();
+    let ub = b.xy * scale / max(-b.z, 0.05) + sceneCenter();
     let da = -readZ(ua) - a.z;
     let db = -readZ(ub) - b.z;
     if (a.z >= -0.05 || any(ua < vec2f(0)) || any(ua > vec2f(1))) { break; }
@@ -26,7 +26,7 @@ fn traceWater(origin: vec3f, dir: vec3f, scale: vec2f) -> vec3f {
       for (var k = 0; k < 5; k++) {
         let mid = (lo + hi) * 0.5;
         let p = origin + dir * mid;
-        let q = p.xy * scale / -p.z + 0.5;
+        let q = p.xy * scale / -p.z + sceneCenter();
         let d = -readZ(q) - p.z;
         if (d >= 0.0) {
           hi = mid;

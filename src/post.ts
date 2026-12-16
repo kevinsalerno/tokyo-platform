@@ -117,8 +117,12 @@ fn pixel(u: vec2f) -> vec2i {
   return vec2i(clamp(floor(flip(u)*f.size),vec2f(0),f.size-1.0));
 }
 fn readZ(u: vec2f) -> f32 { return textureLoad(depth,pixel(u),0).r; }
+// Projection [8,9] multiplies view Z, while clip W is -Z. The depth
+// texture's optical center therefore shifts by minus half the NDC jitter.
+fn sceneCenter() -> vec2f { return vec2f(0.5)-f.jitter*0.5; }
+fn viewRay(u: vec2f) -> vec2f { return (u-sceneCenter())*2.0*f.scale; }
 fn point(u: vec2f) -> vec3f {
   let z=readZ(u);
-  return vec3f((u*2.0-1.0)*f.scale*z,-z);
+  return vec3f(viewRay(u)*z,-z);
 }
 `

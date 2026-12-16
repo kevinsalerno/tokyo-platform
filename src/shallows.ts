@@ -49,8 +49,8 @@ fn caustic(p: vec2f) -> f32 {
   let b=textureSampleLevel(waves,repeatSampler,uv.yx*1.38-drift*0.81,0).b;
   return a*b*1.8+(a+b)*0.54;
 }
-fn projectView(v: vec3f) -> vec2f {
-  return v.xy*(vec2f(0.5)/f.scale)/max(-v.z,0.001)+0.5;
+fn projectView(v: vec3f,center: vec2f) -> vec2f {
+  return v.xy*(vec2f(0.5)/f.scale)/max(-v.z,0.001)+center;
 }
 fn sunAt(p: vec3f) -> f32 {
   let sc=f.shadow*vec4f(p,1);
@@ -58,7 +58,8 @@ fn sunAt(p: vec3f) -> f32 {
 }
 fn reflection(start: vec3f,r: vec3f,inv: mat3x3f,flooded: bool) -> vec3f {
   if(f.ssr<0.5){
-    let uv=flip(flip(projectView(inv*(r*vec3f(1,-1,1)))));
+    // Planar mirrors use the unjittered camera.
+    let uv=projectView(inv*(r*vec3f(1,-1,1)),vec2f(0.5));
     if(flooded){return textureSampleLevel(track,linearSampler,uv,0).rgb;}
     return textureSampleLevel(puddle,linearSampler,uv,0).rgb;
   }
@@ -110,7 +111,7 @@ fn reflection(start: vec3f,r: vec3f,inv: mat3x3f,flooded: bool) -> vec3f {
       // Reject refracted lookups that cross the waterline.
       refracted=refract(ray,n,0.751);
       let path=0.69/max(-refracted.y,0.3);
-      let bent=mix(st,projectView(inv*(hit+refracted*path-eye)),0.24)+slope*0.116;
+      let bent=mix(st,projectView(inv*(hit+refracted*path-eye),sceneCenter()),0.24)+slope*0.116;
       let candidate=point(bent);
       let world=eye+rot*candidate;
       if(all(bent>vec2f(0.001)) && all(bent<vec2f(0.999)) && world.y<level && abs(world.x)<=8.36){
