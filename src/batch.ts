@@ -151,66 +151,24 @@ function hasClampedUVs(g:T.BufferGeometry){
   return true
 }
 
-// Paint needs no texture UVs. Weld exact position/normal
-// matches across UV seams on the shared templates, before expanding them
-// into thousands of world-space copies. Keep creases and source meshes intact.
-const paintShapes=new WeakMap<T.BufferGeometry,T.BufferGeometry>()
-function paintShape(g:T.BufferGeometry){
-  if(g.type!=='RoundedBoxGeometry' && g.type!=='CylinderGeometry')return g
-  const cached=paintShapes.get(g)
-  if(cached)return cached
-  const p=g.attributes.position,n=g.attributes.normal
-  const seen=new Map<string,number>()
-  const positions:number[]=[],normals:number[]=[],remap:number[]=[]
-  for(let i=0;i<p.count;i++){
-    const x=p.getX(i),y=p.getY(i),z=p.getZ(i)
-    const a=n.getX(i),b=n.getY(i),c=n.getZ(i)
-    const key=[x,y,z,a,b,c].join('/')
-    let v=seen.get(key)
-    if(v===undefined){
-      v=seen.size
-      seen.set(key,v)
-      positions.push(x,y,z)
-      normals.push(a,b,c)
-    }
-    remap.push(v)
-  }
-  const result=new T.BufferGeometry()
-  result.setAttribute('position',new T.Float32BufferAttribute(positions,3))
-  result.setAttribute('normal',new T.Float32BufferAttribute(normals,3))
-  result.setIndex(g.index?Array.from(g.index.array,i=>remap[i]):remap)
-  paintShapes.set(g,result)
-  return result
-}
-
-// Opaque paint has no alpha. Fill that 16-bit lane with the original two
-// UNORM8 values, preserving the separate buckets for emissive materials.
-function paintParams(roughness:number,metalness:number,emissive:boolean){
-  const r=Math.round(emissive?roughness*255:Math.round(roughness*10)*25.5)
-  const m=Math.round(emissive?metalness*255:Math.round(metalness*10)*25.5)
-  return (r&255)|(m<<8)
-}
-
+// Untextured paint carries its two surface parameters in the unused UV slot.
+// Consolidate materials without quantizing across the original BRDF buckets.
 async function combine(batch:Batch) {
   const {meshes,material,tint,atlasSlots,emissiveAttr}=batch
   let vertices=0,indices=0
-  for(const {geometry} of meshes){
-    const g=tint?paintShape(geometry):geometry
+  for(const {geometry:g} of meshes){
     vertices+=g.attributes.position.count
     indices+=g.index?.count??g.attributes.position.count
   }
   const positions=new Float32Array(vertices*3)
-  // WebGPU requires 4-byte strides. Write x4 directly to avoid Three
-  // allocating and padding every x3 short attribute again during upload.
-  const normals=new Int16Array(vertices*4)
-  const uv=tint?null:new Float32Array(vertices*2)
-  const colors=tint?new Uint16Array(vertices*4):material.vertexColors?new Float32Array(vertices*3):null
+  const normals=new Int16Array(vertices*3)
+  const uv=tint?new Uint8Array(vertices*2):new Float32Array(vertices*2)
+  const colors=tint?new Uint16Array(vertices*3):material.vertexColors?new Float32Array(vertices*3):null
   const emissiveGain=emissiveAttr?new Float32Array(vertices):null
   const index=vertices>65535?new Uint32Array(indices):new Uint16Array(indices)
   const v=new T.Vector3(), nm=new T.Matrix3()
   let base=0,offset=0,nextPause=100000
-  for(const {geometry,matrixWorld:m,material:source} of meshes){
-    const g=tint?paintShape(geometry):geometry
+  for(const {geometry:g,matrixWorld:m,material:source} of meshes){
     // The painted station alone contains over a million vertices. Split
     // CPU work between source meshes, keeping the same final draw call.
     if(base>=nextPause){
@@ -222,34 +180,38 @@ async function combine(batch:Batch) {
     const srcMat=source as T.MeshStandardMaterial
     const {color,roughness,metalness}=srcMat
     const slot=atlasSlots?.get(srcMat.map as T.CanvasTexture)
-    const params=tint?paintParams(roughness,metalness,!!emissiveAttr):0
-    const red=tint?Math.round(color.r*65535):0
-    const green=tint?Math.round(color.g*65535):0
-    const blue=tint?Math.round(color.b*65535):0
+    const r=Math.round(roughness*10), metal=Math.round(metalness*10)
     nm.getNormalMatrix(m)
     for(let j=0;j<p.count;j++) {
-      const idx=(base+j)*3,k=(base+j)*4
+      const idx=(base+j)*3
       v.fromBufferAttribute(p,j).applyMatrix4(m).toArray(positions,idx)
       v.fromBufferAttribute(n,j).applyNormalMatrix(nm)
-      normals[k]=Math.round(v.x*32767)
-      normals[k+1]=Math.round(v.y*32767)
-      normals[k+2]=Math.round(v.z*32767)
-      if(uv && st && slot) {
+      normals[idx]=Math.round(v.x*32767)
+      normals[idx+1]=Math.round(v.y*32767)
+      normals[idx+2]=Math.round(v.z*32767)
+      if(tint) {
+        if(emissiveAttr){
+          uv[(base+j)*2]=Math.round(roughness*255)
+          uv[(base+j)*2+1]=Math.round(metalness*255)
+        }else{
+          uv[(base+j)*2]=Math.round(r*25.5)
+          uv[(base+j)*2+1]=Math.round(metal*25.5)
+        }
+      } else if(st && slot) {
         const u0=Math.max(0,Math.min(1,st.getX(j)))
         const v0=Math.max(0,Math.min(1,st.getY(j)))
         uv[(base+j)*2]=(slot.x+u0*slot.w)/slot.aw
         uv[(base+j)*2+1]=(slot.ah-slot.y-slot.h+v0*slot.h)/slot.ah
-      } else if(uv && st) {
+      } else if(st) {
         uv[(base+j)*2]=st.getX(j)
         uv[(base+j)*2+1]=st.getY(j)
       }
       if(emissiveGain) emissiveGain[base+j]=srcMat.emissiveIntensity
       if(colors) {
         if(tint) {
-          colors[k]=red
-          colors[k+1]=green
-          colors[k+2]=blue
-          colors[k+3]=params
+          colors[idx]=Math.round(color.r*65535)
+          colors[idx+1]=Math.round(color.g*65535)
+          colors[idx+2]=Math.round(color.b*65535)
         }
         else if(c)v.fromBufferAttribute(c,j).toArray(colors,idx)
         else colors.fill(1,idx,idx+3)
@@ -269,9 +231,9 @@ async function combine(batch:Batch) {
   const geo=new T.BufferGeometry()
   geo.setIndex(new T.BufferAttribute(index,1))
   geo.setAttribute('position',new T.BufferAttribute(positions,3))
-  geo.setAttribute('normal',new T.BufferAttribute(normals,4,true))
-  if(uv) geo.setAttribute('uv',new T.BufferAttribute(uv,2))
-  if(colors) geo.setAttribute('color',new T.BufferAttribute(colors,tint?4:3,tint))
+  geo.setAttribute('normal',new T.BufferAttribute(normals,3,true))
+  geo.setAttribute('uv',new T.BufferAttribute(uv,2,tint))
+  if(colors) geo.setAttribute('color',new T.BufferAttribute(colors,3,tint))
   if(emissiveGain) geo.setAttribute('emissiveGain',new T.BufferAttribute(emissiveGain,1))
   return new T.Mesh(geo,material)
 }

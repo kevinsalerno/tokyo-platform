@@ -9,7 +9,6 @@ import {
 import { sunDir, summerSun, nose, trainLength } from './daylight'
 import { transit, reveal, collapse } from './transit'
 import { createTimeFrontTSL } from './chronology'
-import { bloomPyramid } from './bloom'
 import { createShallowsTSL, reflectionView } from './water'
 import { ripples } from './waterline'
 import { gpuReady, uploadCanvases } from './startup'
@@ -60,12 +59,9 @@ export function optics(renderer:WebGPURenderer, camera:T.PerspectiveCamera, curr
     minFilter:T.NearestFilter,magFilter:T.NearestFilter
   })
   const blur=Array.from({length:5},()=>makeTarget(useRG11B10))
-  const bloom=bloomPyramid(renderer,blur,useRG11B10)
   const flooded=makeTarget(useRG11B10,false,true)
-  // Crossings bypass TRAA and reset its history. Reuse the two history
-  // targets when they have an alpha channel for the transition depth.
-  const [present,ruins]=useRG11B10?[makeTarget(false),makeTarget(false)]:taaHistory
-  const fullSize=new Set([frame,linearZ,present,ruins,flooded,...taaHistory])
+  const present=makeTarget(useRG11B10,false,true)
+  const ruins=makeTarget(useRG11B10,false,true)
 
   const px=uniform(new T.Vector2())
   const res=uniform(new T.Vector2(1,1))
@@ -84,6 +80,9 @@ export function optics(renderer:WebGPURenderer, camera:T.PerspectiveCamera, curr
   const worldToSun=uniform(current.sun.shadow.matrix.clone())
   const abandoned=uniform(0)
   const toSRGB=uniform(1)
+
+  const downTexel=uniform(new T.Vector2())
+  const downFrame=texture(frame.texture)
 
   const sunStartU=uniform(new T.Vector3())
   const viewToSunU=uniform(new T.Matrix3())
@@ -233,6 +232,22 @@ export function optics(renderer:WebGPURenderer, camera:T.PerspectiveCamera, curr
     const fog=lit.div(32).mul(d).mul(float(.00052).add(phase.mul(.0004)))
     return vec4(mix(vec3(1,.557,.187),vec3(.94,.98,.89),abandoned).mul(fog),p.z.negate())
   })())
+
+  // Bloom downsample passes (separate first-stage threshold to avoid per-tap branch on levels 1..4)
+  const makeBlur=(threshold:boolean)=>quad(Fn(()=>{
+    const baseUV=uv()
+    const tap=(offset:any)=>{
+      const raw=downFrame.sample(baseUV.add(offset.mul(downTexel))).level(lod0).rgb
+      return threshold?max(min(raw,vec3(9)).sub(.69),vec3(0)):raw
+    }
+    const total=tap(vec2(0)).mul(4).toVar()
+    for(const [dx,dy] of [[1,-1],[1,1],[-1,-1],[-1,1]]){
+      total.addAssign(tap(vec2(dx*.95,dy*.95)).mul(2).add(tap(vec2(dx*2.16,dy*2.16))))
+    }
+    return vec4(total.div(16),1)
+  })())
+  const blurFirst=makeBlur(true)
+  const blurNext=makeBlur(false)
 
   const reflected=reflectionView(weather.bank,useRG11B10)
   const dryTex=texture(frame.texture)
@@ -579,7 +594,14 @@ export function optics(renderer:WebGPURenderer, camera:T.PerspectiveCamera, curr
       taaLastEra=-1
     }
     sceneHDR.value=radiance.texture
-    bloom.draw(radiance)
+    let src=radiance
+    for(const rt of blur) {
+      downTexel.value.set(1/src.width,1/src.height)
+      downFrame.value=src.texture
+      renderer.setRenderTarget(rt)
+      ;(src===radiance?blurFirst:blurNext).render(renderer)
+      src=rt
+    }
     renderer.setRenderTarget(output)
     film.render(renderer)
   }
@@ -598,7 +620,7 @@ export function optics(renderer:WebGPURenderer, camera:T.PerspectiveCamera, curr
       aoRes.value.set(aoW,aoH)
       aoMaxCoord.value.set(aoW-1,aoH-1)
       aoRT.setSize(aoW,aoH)
-      for(const rt of fullSize)rt.setSize(width,height)
+      for(const rt of [frame,linearZ,present,ruins,flooded,...taaHistory])rt.setSize(width,height)
       taaLastEra=-1
       reflected.track.setSize(Math.ceil(width*.75),Math.ceil(height*.75))
       reflected.puddle.setSize(Math.ceil(width*.54),Math.ceil(height*.54))
@@ -606,16 +628,13 @@ export function optics(renderer:WebGPURenderer, camera:T.PerspectiveCamera, curr
       raysRes.value.set(raysW,raysH)
       raysMaxCoord.value.set(raysW-1,raysH-1)
       rays.setSize(raysW,raysH)
-      bloom.resize(width,height)
+      blur.forEach((rt,i)=>rt.setSize(Math.max(1,width>>(i+1)),Math.max(1,height>>(i+1))))
     },
     async prepare(progress:(step:number)=>void){
       renderer.setRenderTarget(frame)
       const canvases=uploadCanvases(renderer,current.scene)
       await renderer.compileAsync(current.scene,camera)
       await renderer.compileAsync(future.scene,camera)
-      // F toggles planar reflections on desktop. Compile both clipped
-      // variants before input is enabled, without rendering extra frames.
-      if(!isMobile)await reflected.draw(renderer,future.scene,camera,0,true)
       renderer.setRenderTarget(null)
       await canvases
       progress(1)

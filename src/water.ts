@@ -26,8 +26,8 @@ export function reflectionView(bank:T.DataTexture, _useRG11B10:boolean){
   return {
     track,puddle,
     trackMirror,puddleMirror,
-    draw(renderer:WebGPURenderer, scene:T.Scene, camera:T.PerspectiveCamera,time:number,precompile=false){
-      if(waterSSR.value && !precompile)return
+    draw(renderer:WebGPURenderer, scene:T.Scene, camera:T.PerspectiveCamera,time:number){
+      if(waterSSR.value) return
       const visible=bounds??=reflectionBounds(bank)
       if(!clipCache || clipCache.scene!==scene){
         const items:ReflItem[]=[]
@@ -46,9 +46,8 @@ export function reflectionView(bank:T.DataTexture, _useRG11B10:boolean){
         })
         clipCache={scene,items,underwater}
       }
-      const {items,underwater}=clipCache
       const hidden:T.Object3D[]=[]
-      for(const o of underwater){
+      for(const o of clipCache.underwater){
         if(o.visible){o.visible=false;hidden.push(o)}
       }
       mirror.copy(camera,false)
@@ -60,31 +59,19 @@ export function reflectionView(bank:T.DataTexture, _useRG11B10:boolean){
         mirror.position.y=2*level-camera.position.y
         if(!visible(mirror,target,level,time))return
         reflectionFloor.value=level
-        for(const item of items){
+        for(const item of clipCache!.items){
           item.mesh.material=(item.clipped && item.minY<level)?item.clipped:item.refl
         }
         renderer.setRenderTarget(target)
-        if(precompile)return renderer.compileAsync(scene,mirror)
         renderer.render(scene,mirror)
-      }
-      function restore(){
-        reflectionFloor.value=-1000
-        for(const item of items)item.mesh.material=item.base
-        for(const o of hidden)o.visible=true
-      }
-      // Keep each mirror's materials installed while Three yields during
-      // compilation. The normal frame path must draw both mirrors synchronously.
-      if(precompile){
-        return (async()=>{
-          await reflectPass(trackLevel,track)
-          await reflectPass(puddleLevel,puddle)
-        })().finally(restore)
       }
       try{
         reflectPass(trackLevel,track)
         reflectPass(puddleLevel,puddle)
       }finally{
-        restore()
+        reflectionFloor.value=-1000
+        for(const item of clipCache.items)item.mesh.material=item.base
+        for(const o of hidden)o.visible=true
       }
     }
   }
