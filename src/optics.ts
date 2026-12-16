@@ -119,9 +119,9 @@ export function optics(renderer:WebGPURenderer, camera:T.PerspectiveCamera, curr
     const out=float(1).toVar()
     const pz=p.z.negate()
     If(pz.lessThanEqual(40),()=>{
-      const c0=floor(vec2(u.x,u.y.oneMinus()).mul(res))
-      const baseProj=u.mul(2).sub(1).mul(projScale)
-      const projStep=px.mul(2).mul(projScale)
+      const c0=floor(vec2(u.x,u.y.oneMinus()).mul(res)).toVar()
+      const baseProj=u.mul(2).sub(1).mul(projScale).toVar()
+      const projStep=px.mul(2).mul(projScale).toVar()
       const tapDelta=(off:any)=>{
         const cc=clamp(c0.add(vec2(off.x,off.y.negate())),vec2(0),maxCoord)
         const z=textureLoad(linearZ.texture,ivec2(cc)).r
@@ -133,11 +133,13 @@ export function optics(renderer:WebGPURenderer, camera:T.PerspectiveCamera, curr
       const d=tapDelta(vec2(0,-1)).negate()
       const dx=select(abs(a.z).lessThan(abs(b.z)),a,b)
       const dy=select(abs(c.z).lessThan(abs(d.z)),c,d)
-      const normal=normalize(cross(dx,dy))
+      // Materialize before the loop so TSL doesn't emit the four normal
+      // reconstruction taps inside every horizon sample.
+      const normal=normalize(cross(dx,dy)).toVar()
       const angle=noise(fragCoord()).mul(6.283)
       const dir=vec2(cos(angle),sin(angle)).toVar()
       const occ=float(0).toVar()
-      const rScaled=min(128,float(.38).div(pz.mul(px.y))).mul(1/324)
+      const rScaled=min(128,float(.38).div(pz.mul(px.y))).mul(1/324).toVar()
       const turn=mat2(-.73737,.67549,-.67549,-.73737)
       Loop(18,({i})=>{
         const t=float(i).add(.5)
@@ -250,7 +252,7 @@ export function optics(renderer:WebGPURenderer, camera:T.PerspectiveCamera, curr
   const reflected=reflectionView(weather.bank,useRG11B10)
   const dryTex=texture(frame.texture)
   const water=quad(createShallowsTSL({
-    st:stNode(),point,readLinearZ,contact,rtUV,cameraWorld,projScale,sunDir:sunDirU,shadowTex,worldToSun,
+    st:stNode(),point,depth:textureLoad(linearZ.texture),contact,rtUV,cameraWorld,projScale,sunDir:sunDirU,shadowTex,worldToSun,
     time:timeU,erosion:weather.erosion,bank:weather.bank,waves:weather.waves,steps:ripples,
     trackMirror:reflected.trackMirror,puddleMirror:reflected.puddleMirror,
     stationProbe:future.scene.environment!,dry:dryTex

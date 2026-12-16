@@ -1,10 +1,11 @@
 import * as T from 'three'
-import type { WebGPURenderer } from 'three/webgpu'
+import type { Node, WebGPURenderer } from 'three/webgpu'
 import {
-  Break, Fn, If, Loop, abs, bool, clamp, cubeTexture, dot, exp, float, length,
+  Fn, If, abs, clamp, cubeTexture, dot, exp, float, length,
   mat3, max, min, mix, normalize, pow, reflect, refract, select, smoothstep,
   texture, transpose, vec2, vec3, vec4
 } from 'three/tsl'
+import { traceWater } from './ssr'
 import { createRippleTSL } from './ripples'
 import { reflectionBounds } from './reflectionBounds'
 import { trackLevel, puddleLevel, waterExtinction, reflectionFloor, waterSSR, waterMarginTSL } from './waterline'
@@ -79,7 +80,7 @@ export function reflectionView(bank:T.DataTexture, _useRG11B10:boolean){
 export type WaterPassInputs={
   st:any
   point:(u:any)=>any
-  readLinearZ:(u:any)=>any
+  depth:Node
   contact:(pixel:any,u:any,p:any)=>any
   rtUV:(u:any)=>any
   cameraWorld:any
@@ -100,7 +101,7 @@ export type WaterPassInputs={
 
 export function createShallowsTSL(inp:WaterPassInputs){
   const {
-    st,point,readLinearZ,contact,rtUV,cameraWorld,projScale,sunDir,shadowTex,worldToSun,
+    st,point,depth,contact,rtUV,cameraWorld,projScale,sunDir,shadowTex,worldToSun,
     time,erosion,bank,waves,steps,trackMirror,puddleMirror,stationProbe,dry
   }=inp
   const lod0=float(0)
@@ -111,59 +112,23 @@ export function createShallowsTSL(inp:WaterPassInputs){
   const invProjHalf=vec2(.5).div(projScale)
 
   const projectView=(v:any)=>v.xy.mul(invProjHalf).div(max(v.z.negate(),.001)).add(.5)
-  const projectSSR=(v:any)=>v.xy.mul(invProjHalf).div(v.z.negate()).add(.5)
 
   const sampleShadow=(worldPos:any)=>{
-    const sc=worldToSun.mul(vec4(worldPos,1)).xyz
+    const sc=worldToSun.mul(vec4(worldPos,1)).xyz.toVar()
     return shadowTex.sample(vec2(sc.x,sc.y.oneMinus())).compare(sc.z)
   }
 
   // Trace both water levels against the same pre-water HDR frame. The summer
   // probe fills in off-screen rays and surfaces hidden from the main camera.
-  const screenReflection=Fn(([origin,reflected]:[any,any])=>{
+  const screenReflection=Fn(([start,reflected]:[any,any])=>{
     const hitColor=vec3(0).toVar()
     const hitWeight=float(0).toVar()
     If(reflected.y.greaterThan(0),()=>{
-      const dir:any=vec3(camRotInv.mul(reflected))
-      const last=float(0).toVar()
-      const inFront=bool(true).toVar()
-      Loop(40,({i})=>{
-        // Short steps next to the waterline, expanding out to about 59 metres.
-        const j=float(i).add(1)
-        const t=float(.018).add(j.mul(float(.042).add(j.mul(float(.011).add(j.mul(.00062))))))
-        const q=origin.add(dir.mul(t))
-        If(q.z.greaterThanEqual(-.05),()=>{Break()})
-        const uv=projectSSR(q).toVar()
-        If(uv.x.lessThan(0).or(uv.y.lessThan(0)).or(uv.x.greaterThan(1)).or(uv.y.greaterThan(1)),()=>{Break()})
-        const gap=readLinearZ(uv).negate().sub(q.z).toVar()
-        If(inFront.and(gap.greaterThanEqual(0)),()=>{
-          // Refine only front-to-back crossings. Reject depth jumps at
-          // silhouettes instead of stretching the foreground over the water.
-          const lo=last.toVar(), hi=t.toVar()
-          Loop(5,()=>{
-            const mid=lo.add(hi).mul(.5)
-            const samplePos=origin.add(dir.mul(mid))
-            const sampleUV=projectSSR(samplePos)
-            const dz=readLinearZ(sampleUV).negate().sub(samplePos.z)
-            If(dz.greaterThanEqual(0),()=>{
-              hi.assign(mid)
-              uv.assign(sampleUV)
-              gap.assign(dz)
-            }).Else(()=>{
-              lo.assign(mid)
-            })
-          })
-          const thickness=float(.04).sub(origin.z.add(dir.z.mul(hi)).mul(.012))
-          If(gap.lessThan(thickness),()=>{
-            const edge:any=min(uv,uv.oneMinus())
-            const weight=smoothstep(.003,.054,min(edge.x,edge.y)).mul(smoothstep(thickness.mul(.24),thickness,gap).oneMinus())
-            hitColor.assign(dry.sample(rtUV(uv)).level(lod0).rgb)
-            hitWeight.assign(weight)
-            Break()
-          })
-        })
-        inFront.assign(gap.lessThan(0))
-        last.assign(t)
+      const trace=traceWater({depth,origin:start,dir:vec3(camRotInv.mul(reflected)),scale:invProjHalf})
+      const hit=(trace as Node<'vec3'>).toVar()
+      hitWeight.assign(hit.z)
+      If(hit.z.greaterThan(0),()=>{
+        hitColor.assign(dry.sample(rtUV(hit.xy)).level(lod0).rgb)
       })
     })
     const out=hitColor.toVar()
