@@ -30,7 +30,11 @@ function facesAway(p:ArrayLike<number>,a:number,b:number,c:number){
 function strips(mesh:T.Mesh):Stream[]{
   const g=mesh.geometry, material=mesh.material as T.MeshStandardMaterial
   const ix=g.index!, p=g.attributes.position.array
-  const n=ix.count/3, rows=129, columns=10
+  // Dense plants need tighter end bounds. Keep the same contiguous draw
+  // per strip, with one-metre cells for foliage and four metres elsewhere.
+  const cell=material.userData.organic?1:4
+  const middle=256/cell
+  const n=ix.count/3, rows=middle*2+1, columns=10
   const solid=material.side===T.FrontSide && material.userData.finish==='paint'
   const source=ix.array
   const counts=new Uint32Array(columns*rows)
@@ -41,7 +45,8 @@ function strips(mesh:T.Mesh):Stream[]{
     const z0=Math.min(p[a+2],p[b+2],p[c+2])
     const z1=Math.max(p[a+2],p[b+2],p[c+2])
     // The last row stays in the initial shadow and probe draws.
-    const row=solid && facesAway(p,a,b,c)?rows-1:Math.max(0,Math.min(rows-2,64-Math.floor((z0+z1)/8)))
+    const along=middle-Math.floor((z0+z1)/(2*cell))
+    const row=solid && facesAway(p,a,b,c)?rows-1:Math.max(0,Math.min(rows-2,along))
     const below=Math.max(p[a+1],p[b+1],p[c+1])<trackLevel-.02
     // Separate long beams and cables so they don't enlarge a 4 m cell.
     let col=0
