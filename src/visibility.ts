@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { reflectionFloor, trackLevel } from './waterline'
 import { yieldPage } from './startup'
-import { stationOccluders } from './occluders'
+import { leafCoverage, stationOccluders } from './occluders'
 import { batchStuds } from './studs'
 
 type Span={box:T.Box3, start:number, end:number, backFacing:boolean}
@@ -54,7 +54,8 @@ function strips(mesh:T.Mesh):Stream[]{
       col=x < -8.4 ? 1 : x < -4.25 ? 2 : x < 0 ? 3 : x < 4.25 ? 4 : x < 8.4 ? 5 : 6
       if(below && material.userData.finish==='paint')col=x<0?7:8
       if(z1-z0>9)col=9
-      // One strip per side lets us cull foliage across the tracks.
+      // Two long strips keep leaf coverage + shading to four draws per
+      // material, while still culling the opposite side of the tracks.
       if(material.userData.sway)col=x<0?0:1
     }
     order[i]=col*rows+row
@@ -136,6 +137,7 @@ export async function sectionStation(root:T.Group) {
     }
   }
   const selectStuds=batchStuds(root,paving)
+  const selectLeaves=leafCoverage(root,streams.map(s=>s.mesh))
   root.add(occluders)
   root.updateMatrixWorld(true)
   root.matrixWorldAutoUpdate=false
@@ -185,5 +187,6 @@ export async function sectionStation(root:T.Group) {
       while(hi>lo&&!intersects(spans[hi].box))hi--
       mesh.geometry.setDrawRange(spans[lo].start,spans[hi].end-spans[lo].start)
     }
+    selectLeaves()
   }
 }

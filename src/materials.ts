@@ -5,7 +5,7 @@ import {
   exp, float, floor, fract, fwidth, mat3, materialEmissive, materialEnvIntensity,
   materialMetalness, materialReference, materialRoughness, max, min, mix, mod, normalView, normalWorld,
   normalWorldGeometry, normalize, pmremTexture, positionViewDirection, positionWorld,
-  pow4, roughness, select, sign, sin, smoothstep, specularColorBlended, step, texture, texture3D, uv, vec2, vec3, vec4
+  pow4, roughness, select, sign, sin, smoothstep, specularColorBlended, step, texture, texture3D, uv, varying, vec2, vec3, vec4
 } from 'three/tsl'
 import { cells, origin, pitch, trainLength, nose, sunDir, summerSun } from './daylight'
 import { reflectionFloor } from './waterline'
@@ -107,8 +107,8 @@ type StationMaterialOptions={
   floor:boolean
   packedRoughness:boolean
   packedAO:boolean
-  hasAO:boolean
-  dielectric:boolean
+  baseRoughness:number
+  baseAOIntensity:number
   sourceMap:T.Texture|null
   hasEmissive:boolean
   clipFloor?:boolean
@@ -163,11 +163,10 @@ class StationLightingModel extends PhysicalLightingModel {
     if(!this.opts.moving && !this.opts.weather){
       // The fixed shadow map excludes the moving train. Intersect the key light
       // against the occupied span to shade the track and far platform as it passes.
-      // The fixed 2026 sun points towards +X, +Y and -Z. Preselect the
-      // entry and exit planes once, including the reversed order along Z.
-      const sun=vec3(sunDir.x,sunDir.y,sunDir.z)
-      const lo=vec3(-7.42,-.37,nose).sub(positionWorld).div(sun)
-      const hi=vec3(-4.56,2.72,nose.sub(trainLength)).sub(positionWorld).div(sun)
+      const sun=vec3(this.opts.sunVec.x,this.opts.sunVec.y,this.opts.sunVec.z)
+      const a=vec3(-7.42,-.37,nose.sub(trainLength)).sub(positionWorld).div(sun)
+      const b=vec3(-4.56,2.72,nose).sub(positionWorld).div(sun)
+      const lo=min(a,b),hi=max(a,b)
       const enter=max(0,max(lo.x,max(lo.y,lo.z)))
       const leave=min(hi.x,min(hi.y,hi.z))
       const shadeTrain=smoothstep(0,.138,leave.sub(enter)).oneMinus()
@@ -177,8 +176,8 @@ class StationLightingModel extends PhysicalLightingModel {
   }
 
   ambientOcclusion(builder:any){
-    // With no map the AO factors saturate to one. Screen-space AO is separate.
-    if(this.opts.hasAO)super.ambientOcclusion(builder)
+    // Batched paint has no AO texture. Screen-space AO is applied later.
+    if(this.opts.finish!=='paint')super.ambientOcclusion(builder)
   }
 
   indirectSpecular(builder:any){
@@ -232,7 +231,6 @@ export class StationNodeMaterial extends MeshStandardNodeMaterial {
   private sampledMap:any=null
   private pavingSlope:any=null
   private agedRelief:any=null
-  private paint:ReturnType<typeof readPaint>|null=null
 
   constructor(source:T.MeshStandardMaterial, opts:StationMaterialOptions){
     super()
@@ -240,8 +238,7 @@ export class StationNodeMaterial extends MeshStandardNodeMaterial {
     this.opts=opts
     this.cacheKey=[
       opts.moving,!!opts.weather,opts.organic,!!source.userData.sway,!!source.userData.swim,
-      opts.aged,opts.finish,opts.packedRoughness,opts.packedAO,opts.hasAO,opts.dielectric,
-      opts.hasEmissive,!!source.userData.atlasEmissive,!!source.userData.paintEmissive,!!opts.clipFloor,!!opts.reflection
+      opts.aged,opts.finish,opts.packedRoughness,opts.packedAO,opts.hasEmissive,!!source.userData.atlasEmissive,!!source.userData.paintEmissive,!!opts.clipFloor,!!opts.reflection
     ].join('-')
     this.color.copy(source.color)
     this.roughness=source.roughness
@@ -267,10 +264,6 @@ export class StationNodeMaterial extends MeshStandardNodeMaterial {
     this.polygonOffsetFactor=source.polygonOffsetFactor
     this.polygonOffsetUnits=source.polygonOffsetUnits
     this.userData={...source.userData}
-    if(opts.finish==='paint'){
-      this.paint=readPaint(source.userData.palette,!!opts.weather)
-      this.colorNode=this.paint.base.rgb
-    }
 
     if(opts.packedAO && source.map){
       this.aoNode=mix(float(1),diffuseColor.a,matRef('aoMapIntensity','float'))
@@ -345,11 +338,9 @@ export class StationNodeMaterial extends MeshStandardNodeMaterial {
 
   setupVariants(builder:any){
     const {finish,floor:isFloor,aged,moving,weather,organic,abrasions,aggregate,packedRoughness}=this.opts
-    const paint=this.paint
-    const roughVar=(paint?paint.finish.w:packedRoughness&&this.sampledMap?matRef('roughness','float').mul(this.sampledMap.a):materialRoughness).toVar()
-    // Specialize the indirect lighting model for non-metallic materials.
-    // Patina only attenuates metalness, so zero stays zero in both eras.
-    const metalVar=(paint?paint.base.w:this.opts.dielectric?float(0):materialMetalness).toVar()
+    const paint=finish==='paint'?varying(readPaint(attribute('color','vec4').w) as Node<'vec2'>):null
+    const roughVar=(paint?paint.x:packedRoughness&&this.sampledMap?matRef('roughness','float').mul(this.sampledMap.a):materialRoughness).toVar()
+    const metalVar=(paint?paint.y:materialMetalness).toVar()
     this.pavingSlope=null
     this.agedRelief=null
 
@@ -404,7 +395,7 @@ export class StationNodeMaterial extends MeshStandardNodeMaterial {
     if(weather && !organic){
       this.agedRelief=agedSurfaceTSL(
         positionWorld,diffuseColor.rgb,roughVar,metalVar,
-        weather,aggregate,isFloor,finish==='enamel',paint?.finish.rgb
+        weather,aggregate,isFloor,finish==='enamel'
       ).toVar()
     }
 
@@ -445,8 +436,7 @@ export function lightMaterials(model:T.Group, field:T.Data3DTexture,moving=false
       const packedAO=!!m.map && m.aoMap===m.map
       nodeMat=new StationNodeMaterial(m,{
         field,abrasions,aggregate,sunVec,moving,weather,finish,organic,aged,floor,
-        packedRoughness,packedAO,hasAO:!!m.aoMap,
-        dielectric:finish!=='paint'&&!m.metalnessMap&&m.metalness===0,
+        packedRoughness,packedAO,baseRoughness:m.roughness,baseAOIntensity:m.aoMapIntensity,
         sourceMap:m.map,hasEmissive
       })
       converted.set(m,nodeMat)

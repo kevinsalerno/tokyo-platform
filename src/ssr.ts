@@ -1,9 +1,17 @@
-export const ssr=/* wgsl */`
+import { wgsl, wgslFn } from 'three/tsl'
+
+const gap=wgsl(`
+fn stationGap(depth: texture_2d<f32>, uv: vec2f, z: f32) -> f32 {
+  let size = vec2f(textureDimensions(depth));
+  let pixel = clamp(floor(vec2f(uv.x, 1.0 - uv.y) * size), vec2f(0.0), size - 1.0);
+  return -textureLoad(depth, vec2i(pixel), 0).r - z;
+}`)
+
 // Keep the same 40 ray positions. Issue pairs of independent depth loads
 // before testing intersections. Two adjacent steps cannot both cross from
 // in front to behind, so at most one needs the five bisection steps.
-
-fn traceWater(origin: vec3f, dir: vec3f, scale: vec2f) -> vec3f {
+export const traceWater=wgslFn(`
+fn traceWater(depth: texture_2d<f32>, origin: vec3f, dir: vec3f, scale: vec2f) -> vec3f {
   var last = 0.0;
   var inFront = true;
   for (var i = 0; i < 40; i += 2) {
@@ -11,10 +19,10 @@ fn traceWater(origin: vec3f, dir: vec3f, scale: vec2f) -> vec3f {
     let t = 0.018 + j * (0.042 + j * (0.011 + j * 0.00062));
     let a = origin + dir * t.x;
     let b = origin + dir * t.y;
-    let ua = a.xy * scale / max(-a.z, 0.05) + sceneCenter();
-    let ub = b.xy * scale / max(-b.z, 0.05) + sceneCenter();
-    let da = -readZ(ua) - a.z;
-    let db = -readZ(ub) - b.z;
+    let ua = a.xy * scale / max(-a.z, 0.05) + 0.5;
+    let ub = b.xy * scale / max(-b.z, 0.05) + 0.5;
+    let da = stationGap(depth, ua, a.z);
+    let db = stationGap(depth, ub, b.z);
     if (a.z >= -0.05 || any(ua < vec2f(0)) || any(ua > vec2f(1))) { break; }
     let validB = b.z < -0.05 && all(ub >= vec2f(0)) && all(ub <= vec2f(1));
     let first = inFront && da >= 0.0;
@@ -26,8 +34,8 @@ fn traceWater(origin: vec3f, dir: vec3f, scale: vec2f) -> vec3f {
       for (var k = 0; k < 5; k++) {
         let mid = (lo + hi) * 0.5;
         let p = origin + dir * mid;
-        let q = p.xy * scale / -p.z + sceneCenter();
-        let d = -readZ(q) - p.z;
+        let q = p.xy * scale / -p.z + 0.5;
+        let d = stationGap(depth, q, p.z);
         if (d >= 0.0) {
           hi = mid;
           uv = q;
@@ -48,4 +56,4 @@ fn traceWater(origin: vec3f, dir: vec3f, scale: vec2f) -> vec3f {
     last = t.y;
   }
   return vec3f(0);
-}`
+}`,[gap])
