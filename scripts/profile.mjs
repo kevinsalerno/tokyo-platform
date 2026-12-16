@@ -1,10 +1,11 @@
-// npm run profile -- <output folder under .cache> [--mobile]
+// npm run profile -- <output folder under .cache> [--mobile] [--tour] [--motion]
 // Inject the clock, camera controls and pass labels only in this Vite server.
 import {chromium} from 'playwright-core'
 import {createServer} from 'vite'
 import {mkdir,writeFile} from 'node:fs/promises'
 
 const mobile=process.argv.includes('--mobile')
+const motion=process.argv.includes('--motion')
 const dir='.cache/'+(process.argv.slice(2).find(a=>!a.startsWith('--'))||'profile')
 const plugin={name:'measure',enforce:'pre',transform(src,id){
   if(id.endsWith('/src/optics.ts'))return src.replace('    resize(w:number',`
@@ -12,8 +13,8 @@ const plugin={name:'measure',enforce:'pre',transform(src,id){
     targets:new Map([
       [frame,'scene'],[linearZ,'depth'],[aoRT,'ao'],[rays,'shafts'],[flooded,'water'],
       [reflected.track,'trackMirror'],[reflected.puddle,'puddleMirror'],
-      ...taaHistory.map(rt=>[rt,'traa']),...blur.map((rt,i)=>[rt,'bloom'+i]),
-      [present,'film'],[ruins,'film']
+      [present,'film'],[ruins,'film'],
+      ...taaHistory.map(rt=>[rt,'traa']),...blur.map((rt,i)=>[rt,'bloom'+i])
     ]),
     resize(w:number`)
   if(id.endsWith('/src/main.ts'))return src
@@ -32,6 +33,11 @@ const views=[
   ['canopy',1,1.45,23.8,2.47,.29],['sign',0,1.14,7.16,.56,.54],
   ['planar',1,-3.433,8.8,.39,-.274]
 ]
+if(process.argv.includes('--tour'))views.push(
+  ['west',0,-2.85,-20.54,3.11,-.14],['rear',1,-3.17,-17.32,3.10,-.36],
+  ['tiles',0,-3.44,12,-.34,-1.13],['branch',1,3.41,28,-1.82,.79],
+  ['steps',1,1.22,-12.8,.95,-.74],['trees',1,-2.41,-44.11,1.83,.22],
+  ['east',0,3.32,-47.2,3.07,-.35])
 let browser
 try{
   await mkdir(dir,{recursive:true})
@@ -74,7 +80,13 @@ try{
       resolution:[renderer.domElement.width,renderer.domElement.height],
       memory:{geometries:renderer.info.memory.geometries,textures:renderer.info.memory.textures},
       tex:performance.getEntriesByType('resource').filter(r=>/\.(hdr|jpg|webp|ktx2|bin)$/.test(r.name)).reduce((a,b)=>a+b.decodedBodySize,0)}
-    const maps=new Set(),geometry=new Set()
+    const maps=new Set(),geometry=new Set(),buffers=new Set()
+    // Static CPU arrays may have been released. Count each resident GPU
+    // buffer once even if several strips or depth draws reference it.
+    function countBuffer(a){
+      const buffer=backend.get(backend.getBufferAttribute(a))?.buffer
+      if(buffer)buffers.add(buffer)
+    }
     for(const world of [scene,later]){
       const meshes=[]
       world.traverse(o=>{
@@ -82,13 +94,18 @@ try{
         for(const t of Object.values(o.material))if(t?.isTexture)maps.add(t)
         const g=o.geometry
         geometry.add(g)
-        const n=(g.index||g.attributes.position).count/3*(o.count||1)
+        if(o.instanceMatrix)countBuffer(o.instanceMatrix)
+        const n=Math.min((g.index||g.attributes.position).count,g.drawRange.count)/3*(o.count??g.instanceCount??1)
         if(n>12000)meshes.push([Math.round(n),o.material.userData.finish||o.material.map?.image?.width||'-',o.material.type])
       })
       info[world===scene?'today':'future']=meshes.sort((a,b)=>b[0]-a[0])
     }
     const data=new Set()
-    for(const g of geometry)for(const a of [...Object.values(g.attributes),g.index])if(a)data.add(a.array.buffer)
+    for(const g of geometry)for(const a of [...Object.values(g.attributes),g.index])if(a){
+      data.add(a.array.buffer)
+      countBuffer(a)
+    }
+    info.geometryGPUBytes=Array.from(buffers).reduce((a,b)=>a+b.size,0)
     info.geometryBytes=Array.from(data).reduce((a,b)=>a+b.byteLength,0)
     info.maps=[...maps].map(t=>[t.name||t.image?.src?.split('/').pop(),t.image?.width,t.image?.height,t.format,t.isCompressedTexture?t.mipmaps.reduce((a,b)=>a+b.data.byteLength,0):Math.round(t.image?.width*t.image?.height*16/3)])
     info.mapBytes=info.maps.reduce((a,b)=>a+b[4],0)
@@ -96,7 +113,7 @@ try{
   })
   const {maps,today,future,...totals}=summary
   console.log(totals)
-  if(!summary.timer)throw Error('This benchmark requires WebGPU timestamp-query')
+  if(!motion&&!summary.timer)throw Error('This benchmark requires WebGPU timestamp-query')
   // Capture the same simulation time and jitter phase for each view.
   await page.addStyleTag({content:'body > :not(canvas) { display: none !important; }'})
   const results={}
@@ -120,6 +137,22 @@ try{
       await renderer.backend.device.queue.onSubmittedWorkDone()
     },shot)
     await page.locator('canvas').screenshot({path:dir+'/'+shot[0]+'.png'})
+    // Preserve continuous jitter, animation and history between captures.
+    // Keep readbacks out of the timing run.
+    if(motion){
+      for(let end=8;end<=32;end+=8){
+        await page.evaluate(async([name,end])=>{
+          const {renderer,transit,draw}=window.bench
+          for(let i=end-7;i<=end;i++){
+            if(name==='crossing')transit.age.value=.5+i/80
+            draw(i)
+          }
+          await renderer.backend.device.queue.onSubmittedWorkDone()
+        },[shot[0],end])
+        await page.locator('canvas').screenshot({path:dir+'/'+shot[0]+'-'+end+'.png'})
+      }
+      continue
+    }
     const metrics=await page.evaluate(async([name,age])=>{
       const {renderer,film,draw}=window.bench
       const {backend,info}=renderer
@@ -150,7 +183,10 @@ try{
       backend.beginRender=function(context){
         begin.call(this,context)
         const target=context.renderTarget
-        const label=target?film.targets.get(target):age>0&&age<1?'crossing':'film'
+        const crossing=age>0&&age<1
+        let label=target?film.targets.get(target):crossing?'crossing':'film'
+        // RGBA16F history serves as the two film outputs during a crossing.
+        if(crossing && label==='traa')label='film'
         if(!label)throw Error('Unknown target in '+name)
         passes.push({label:label==='crossing'?label:film.era+'.'+label,uid:this.getTimestampUID(context),
           calls:info.render.drawCalls,triangles:info.render.triangles})

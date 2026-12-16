@@ -151,12 +151,45 @@ function hasClampedUVs(g:T.BufferGeometry){
   return true
 }
 
+// Paint replaces UVs with material parameters. Weld exact position/normal
+// matches across UV seams on the shared templates, before expanding them
+// into thousands of world-space copies. Keep creases and source meshes intact.
+const paintShapes=new WeakMap<T.BufferGeometry,T.BufferGeometry>()
+function paintShape(g:T.BufferGeometry){
+  if(g.type!=='RoundedBoxGeometry' && g.type!=='CylinderGeometry')return g
+  const cached=paintShapes.get(g)
+  if(cached)return cached
+  const p=g.attributes.position,n=g.attributes.normal
+  const seen=new Map<string,number>()
+  const positions:number[]=[],normals:number[]=[],remap:number[]=[]
+  for(let i=0;i<p.count;i++){
+    const x=p.getX(i),y=p.getY(i),z=p.getZ(i)
+    const a=n.getX(i),b=n.getY(i),c=n.getZ(i)
+    const key=[x,y,z,a,b,c].join('/')
+    let v=seen.get(key)
+    if(v===undefined){
+      v=seen.size
+      seen.set(key,v)
+      positions.push(x,y,z)
+      normals.push(a,b,c)
+    }
+    remap.push(v)
+  }
+  const result=new T.BufferGeometry()
+  result.setAttribute('position',new T.Float32BufferAttribute(positions,3))
+  result.setAttribute('normal',new T.Float32BufferAttribute(normals,3))
+  result.setIndex(g.index?Array.from(g.index.array,i=>remap[i]):remap)
+  paintShapes.set(g,result)
+  return result
+}
+
 // Untextured paint carries its two surface parameters in the unused UV slot.
 // Consolidate materials without quantizing across the original BRDF buckets.
 async function combine(batch:Batch) {
   const {meshes,material,tint,atlasSlots,emissiveAttr}=batch
   let vertices=0,indices=0
-  for(const {geometry:g} of meshes){
+  for(const {geometry} of meshes){
+    const g=tint?paintShape(geometry):geometry
     vertices+=g.attributes.position.count
     indices+=g.index?.count??g.attributes.position.count
   }
@@ -168,7 +201,8 @@ async function combine(batch:Batch) {
   const index=vertices>65535?new Uint32Array(indices):new Uint16Array(indices)
   const v=new T.Vector3(), nm=new T.Matrix3()
   let base=0,offset=0,nextPause=100000
-  for(const {geometry:g,matrixWorld:m,material:source} of meshes){
+  for(const {geometry,matrixWorld:m,material:source} of meshes){
+    const g=tint?paintShape(geometry):geometry
     // The painted station alone contains over a million vertices. Split
     // CPU work between source meshes, keeping the same final draw call.
     if(base>=nextPause){

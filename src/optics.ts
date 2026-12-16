@@ -60,8 +60,10 @@ export function optics(renderer:WebGPURenderer, camera:T.PerspectiveCamera, curr
   })
   const blur=Array.from({length:5},()=>makeTarget(useRG11B10))
   const flooded=makeTarget(useRG11B10,false,true)
-  const present=makeTarget(useRG11B10,false,true)
-  const ruins=makeTarget(useRG11B10,false,true)
+  // Crossings bypass TRAA and reset its history. Reuse the two history
+  // targets when they have an alpha channel for the transition depth.
+  const [present,ruins]=useRG11B10?[makeTarget(false),makeTarget(false)]:taaHistory
+  const fullSize=new Set([frame,linearZ,present,ruins,flooded,...taaHistory])
 
   const px=uniform(new T.Vector2())
   const res=uniform(new T.Vector2(1,1))
@@ -620,7 +622,7 @@ export function optics(renderer:WebGPURenderer, camera:T.PerspectiveCamera, curr
       aoRes.value.set(aoW,aoH)
       aoMaxCoord.value.set(aoW-1,aoH-1)
       aoRT.setSize(aoW,aoH)
-      for(const rt of [frame,linearZ,present,ruins,flooded,...taaHistory])rt.setSize(width,height)
+      for(const rt of fullSize)rt.setSize(width,height)
       taaLastEra=-1
       reflected.track.setSize(Math.ceil(width*.75),Math.ceil(height*.75))
       reflected.puddle.setSize(Math.ceil(width*.54),Math.ceil(height*.54))
@@ -635,6 +637,9 @@ export function optics(renderer:WebGPURenderer, camera:T.PerspectiveCamera, curr
       const canvases=uploadCanvases(renderer,current.scene)
       await renderer.compileAsync(current.scene,camera)
       await renderer.compileAsync(future.scene,camera)
+      // F toggles planar reflections on desktop. Compile both clipped
+      // variants before input is enabled, without rendering extra frames.
+      if(!isMobile)await reflected.draw(renderer,future.scene,camera,0,true)
       renderer.setRenderTarget(null)
       await canvases
       progress(1)
