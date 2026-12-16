@@ -1,7 +1,5 @@
 import * as T from 'three'
-import { MeshBasicNodeMaterial, type MeshStandardNodeMaterial } from 'three/webgpu'
-import { positionWorld } from 'three/tsl'
-import { reflectionFloor } from './waterline'
+import { MeshBasicNodeMaterial } from 'three/webgpu'
 
 // Prime early Z in the existing scene pass with one position-only draw.
 // Copy actual triangles, never boxes: gaps in the roof, rails and gates matter.
@@ -38,45 +36,4 @@ export function stationOccluders(root:T.Group,train=false){
   depth.matrixAutoUpdate=false
   depth.visible=false
   return depth
-}
-
-// Draw a cheap cutout first. Only the nearest leaf at each pixel needs the
-// two-sided probe lookup, shadow filter, transmission and specular lighting.
-export function leafCoverage(root:T.Group, meshes:T.Mesh[]){
-  const cuts=new Map<MeshStandardNodeMaterial,MeshBasicNodeMaterial>()
-  const pairs:{mesh:T.Mesh,depth:T.Mesh}[]=[]
-  for(const mesh of meshes){
-    const m=mesh.material as MeshStandardNodeMaterial
-    if(!m.userData.sway || !m.alphaTest || !m.map)continue
-    let cut=cuts.get(m)
-    if(!cut){
-      cut=new MeshBasicNodeMaterial({
-        map:m.map,alphaTest:m.alphaTest,side:m.side,colorWrite:false,fog:false
-      })
-      cut.positionNode=m.positionNode
-      cut.maskNode=positionWorld.y.greaterThanEqual(reflectionFloor)
-      cuts.set(m,cut)
-    }
-    // Share the geometry so each camera's draw range is exactly the same.
-    const depth=new T.Mesh(mesh.geometry,cut)
-    depth.visible=false
-    depth.frustumCulled=false
-    // Prime the leaf silhouettes immediately after the solid occluders.
-    // The ground, buildings and river plants behind them can skip lighting.
-    depth.renderOrder=-6
-    depth.matrixAutoUpdate=false
-    root.add(depth)
-    pairs.push({mesh,depth})
-  }
-  // Called after the startup captures and after mirror material selection.
-  // Retain the alpha test in the color draw for coincident leaf surfaces.
-  return ()=>{
-    for(const {mesh,depth} of pairs){
-      depth.visible=mesh.visible
-      mesh.renderOrder=5
-      const m=mesh.material as T.Material
-      m.depthFunc=T.EqualDepth
-      m.depthWrite=false
-    }
-  }
 }
