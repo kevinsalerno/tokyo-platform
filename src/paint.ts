@@ -1,13 +1,28 @@
-import { wgslFn } from 'three/tsl'
+import { DataTexture, FloatType, RGBAFormat } from 'three'
+import { attribute, int, ivec2, round, textureLoad, varying, wgslFn } from 'three/tsl'
 
-// Decode before interpolation. (b + b/255)/256 avoids the rounding error
-// of multiplying an 8-bit value by the nearest f32 reciprocal of 255.
-export const readPaint=wgslFn(`
-fn readPaint(alpha: f32) -> vec2f {
-  let bits = u32(round(alpha * 65535.0));
-  let b = vec2f(f32(bits & 255u), f32(bits >> 8u));
-  return (b + b / 255.0) / 256.0;
-}`)
+// The fourth SNORM16 lane of the normal carries the paint index. Every
+// triangle has a single tint, including the original paint beneath the water.
+export function readPaint(palette:number[],future:boolean){
+  const values=new Float32Array(palette.length/5*8)
+  for(let i=0,j=0;i<palette.length;i+=5,j+=8){
+    const r=palette[i],g=palette[i+1],b=palette[i+2]
+    const gray=(r*.26+g*.6+b*.14)*.43
+    const fade=(x:number)=>Math.max(.001,x*.57+gray)**.84
+    values.set([r,g,b,palette[i+3],fade(r)*.89,fade(g)*.93,fade(b)*.887,palette[i+4]],j)
+  }
+  const table=new DataTexture(values,2,values.length/8,RGBAFormat,FloatType)
+  table.needsUpdate=true
+  const id=int(round(attribute('normal','vec4').w.mul(32767)))
+  // Keep the original vertex interpolation for the glossy train. In the
+  // overgrown scene only visible fragments need to read the two swatches.
+  const i=future?varying(id):id
+  const sample=(x:number)=>{
+    const value=textureLoad(table,ivec2(x,i))
+    return future?value:varying(value)
+  }
+  return {base:sample(0),finish:sample(1)}
+}
 
 // Share the half vector and the two Fresnel factors between the diffuse
 // coating and the GGX lobe. Preserve the station's dielectric F0 of 0.04.

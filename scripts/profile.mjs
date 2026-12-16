@@ -1,4 +1,4 @@
-// npm run profile -- <output folder under .cache> [--mobile] [--tour] [--motion]
+// npm run profile -- <output folder under .cache> [--mobile] [--tour] [--motion | --steady]
 // Inject the clock, camera controls and pass labels only in this Vite server.
 import {chromium} from 'playwright-core'
 import {createServer} from 'vite'
@@ -6,15 +6,13 @@ import {mkdir,writeFile} from 'node:fs/promises'
 
 const mobile=process.argv.includes('--mobile')
 const motion=process.argv.includes('--motion')
+const steady=!motion&&process.argv.includes('--steady')
 const dir='.cache/'+(process.argv.slice(2).find(a=>!a.startsWith('--'))||'profile')
 const plugin={name:'measure',enforce:'pre',transform(src,id){
   if(id.endsWith('/src/optics.ts'))return src.replace('    resize(w:number',`
-    get era(){return abandoned.value?2126:2026},
+    get era(){return era?2126:2026},
     targets:new Map([
-      [frame,'scene'],[linearZ,'depth'],[aoRT,'ao'],[rays,'shafts'],[flooded,'water'],
-      [reflected.track,'trackMirror'],[reflected.puddle,'puddleMirror'],
-      [present,'film'],[ruins,'film'],
-      ...taaHistory.map(rt=>[rt,'traa'])
+      [frame,'scene'],[reflected.track,'trackMirror'],[reflected.puddle,'puddleMirror']
     ]),
     resize(w:number`)
   if(id.endsWith('/src/main.ts'))return src
@@ -117,7 +115,8 @@ try{
   // Capture the same simulation time and jitter phase for each view.
   await page.addStyleTag({content:'body > :not(canvas) { display: none !important; }'})
   const results={}
-  for(const shot of views){
+  // Warm all pipelines once, then balance the order of the four timed tours.
+  for(let round=0;round<(steady?5:1);round++)for(const shot of (round%2?[...views].reverse():views)){
     await page.evaluate(async([name,age,x,z,yaw,pitch])=>{
       const {camera,film,renderer,transit,train,pollen,leaves,fish,breeze,particles,lift,waterSSR}=window.bench
       waterSSR.value=name!=='planar'
@@ -136,7 +135,7 @@ try{
       for(let i=-15;i<=0;i++)window.bench.draw(i)
       await renderer.backend.device.queue.onSubmittedWorkDone()
     },shot)
-    await page.locator('canvas').screenshot({path:dir+'/'+shot[0]+'.png'})
+    if(!steady)await page.locator('canvas').screenshot({path:dir+'/'+shot[0]+'.png'})
     // Preserve continuous jitter, animation and history between captures.
     // Keep readbacks out of the timing run.
     if(motion){
@@ -153,10 +152,23 @@ try{
       }
       continue
     }
-    const metrics=await page.evaluate(async([name,age])=>{
+    const metrics=await page.evaluate(async([name])=>{
       const {renderer,film,draw}=window.bench
       const {backend,info}=renderer
       const sync=()=>backend.device.queue.onSubmittedWorkDone()
+      // Count over one complete jitter cycle, outside both timed sections.
+      const queue=backend.device.queue
+      const submit=queue.submit,write=queue.writeBuffer
+      let submits=0,writes=0
+      queue.submit=function(...args){submits++;return submit.apply(this,args)}
+      queue.writeBuffer=function(...args){writes++;return write.apply(this,args)}
+      try{
+        for(let j=0;j<8;j++)draw(j)
+      }finally{
+        queue.submit=submit
+        queue.writeBuffer=write
+      }
+      await sync()
       const round=x=>+x.toFixed(5)
       const mean=a=>a.reduce((x,y)=>x+y,0)/a.length
       const percentile=(a,p)=>{
@@ -181,21 +193,19 @@ try{
       const begin=backend.beginRender
       const stamp=backend.initTimestampQuery
       let passes
-      // Native bloom passes share the query pool, but bypass beginRender.
+      // Native post passes share the query pool, but bypass beginRender.
       backend.initTimestampQuery=function(type,uid,descriptor){
         stamp.call(this,type,uid,descriptor)
-        if(uid.startsWith('r:bloom'))passes.push({label:film.era+'.'+descriptor.label,uid,
+        if(uid.startsWith('r:post:'))passes.push({
+          label:descriptor.label==='crossing'?'crossing':film.era+'.'+descriptor.label,uid,
           calls:info.render.drawCalls,triangles:info.render.triangles})
       }
       backend.beginRender=function(context){
         begin.call(this,context)
         const target=context.renderTarget
-        const crossing=age>0&&age<1
-        let label=target?film.targets.get(target):crossing?'crossing':'film'
-        // RGBA16F history serves as the two film outputs during a crossing.
-        if(crossing && label==='traa')label='film'
+        const label=film.targets.get(target)
         if(!label)throw Error('Unknown target in '+name)
-        passes.push({label:label==='crossing'?label:film.era+'.'+label,uid:this.getTimestampUID(context),
+        passes.push({label:film.era+'.'+label,uid:this.getTimestampUID(context),
           calls:info.render.drawCalls,triangles:info.render.triangles})
       }
       const samples={},totals=[]
@@ -239,11 +249,12 @@ try{
         mean:round(mean(a)*a.length/totals.length),count:a.length
       }]))
       return {ms:round(ms),cpu:round(cpu),calls,triangles,gpu,gpuP95:round(percentile(totals,.95)),
-        gpuMean:round(mean(totals)),frames:totals.length,gpuPassMs,
+        gpuMean:round(mean(totals)),frames:totals.length,gpuPassMs,submit:submits/8,write:writes/8,
         lastFrame:passes.map(({label,calls,triangles})=>({label,calls,triangles}))}
     },shot)
     console.log(shot[0],metrics.gpu,'ms',Object.fromEntries(Object.entries(metrics.gpuPassMs).map(([k,v])=>[k,v.median])))
-    results[shot[0]]=metrics
+    if(!steady)results[shot[0]]=metrics
+    else if(round>0)(results[shot[0]]??=[]).push(metrics)
   }
   if(errors.length)throw Error(errors.join(', '))
   await writeFile(dir+'/stats.json',JSON.stringify({summary,results},null,2))
