@@ -21,6 +21,7 @@
   },
   "devDependencies": {
     "@types/three": "0.187.0",
+    "@webgpu/types": "0.1.74",
     "playwright-core": "1.65.2",
     "three-mesh-bvh": "^0.10.1",
     "typescript": "5.9.3",

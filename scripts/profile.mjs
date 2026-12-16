@@ -14,7 +14,7 @@ const plugin={name:'measure',enforce:'pre',transform(src,id){
       [frame,'scene'],[linearZ,'depth'],[aoRT,'ao'],[rays,'shafts'],[flooded,'water'],
       [reflected.track,'trackMirror'],[reflected.puddle,'puddleMirror'],
       [present,'film'],[ruins,'film'],
-      ...taaHistory.map(rt=>[rt,'traa']),...blur.map((rt,i)=>[rt,'bloom'+i])
+      ...taaHistory.map(rt=>[rt,'traa'])
     ]),
     resize(w:number`)
   if(id.endsWith('/src/main.ts'))return src
@@ -179,7 +179,14 @@ try{
       backend.trackTimestamp=true
       await renderer.resolveTimestampsAsync('render')
       const begin=backend.beginRender
+      const stamp=backend.initTimestampQuery
       let passes
+      // Native bloom passes share the query pool, but bypass beginRender.
+      backend.initTimestampQuery=function(type,uid,descriptor){
+        stamp.call(this,type,uid,descriptor)
+        if(uid.startsWith('r:bloom'))passes.push({label:film.era+'.'+descriptor.label,uid,
+          calls:info.render.drawCalls,triangles:info.render.triangles})
+      }
       backend.beginRender=function(context){
         begin.call(this,context)
         const target=context.renderTarget
@@ -222,6 +229,7 @@ try{
         }
       }
       backend.beginRender=begin
+      backend.initTimestampQuery=stamp
       backend.trackTimestamp=false
       const gpu=round(percentile(totals,.5))
       if(!gpu)throw Error('No GPU timings for '+name)

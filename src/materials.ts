@@ -1,11 +1,11 @@
 import * as T from 'three'
-import { EnvironmentNode, MeshStandardNodeMaterial, PhysicalLightingModel } from 'three/webgpu'
+import { EnvironmentNode, MeshStandardNodeMaterial, PhysicalLightingModel, type Node } from 'three/webgpu'
 import {
   Discard, Fn, If, abs, attribute, cameraViewMatrix, cameraWorldMatrix, clamp, diffuseColor, dot,
   exp, float, floor, fract, fwidth, mat3, materialEmissive, materialEnvIntensity,
   materialMetalness, materialReference, materialRoughness, max, min, mix, mod, normalView, normalWorld,
   normalWorldGeometry, normalize, pmremTexture, positionViewDirection, positionWorld,
-  pow4, roughness, select, sign, sin, smoothstep, step, texture, texture3D, uv, vec2, vec3, vec4
+  pow4, roughness, select, sign, sin, smoothstep, step, texture, texture3D, uv, varying, vec2, vec3, vec4, wgslFn
 } from 'three/tsl'
 import { cells, origin, pitch, trainLength, nose, sunDir, summerSun } from './daylight'
 import { reflectionFloor } from './waterline'
@@ -15,6 +15,15 @@ import { leafDirectScatterTSL, leafOpticalTSL, leafThicknessTSL } from './foliag
 import { scuffMap, surface } from './surface'
 import { transit, reveal, collapse } from './transit'
 import { agedSurfaceTSL, applyReliefNormalTSL, flutterTSL, type AgeMaps } from './patina'
+
+// Decode before interpolation. (b + b/255)/256 avoids the rounding error
+// of multiplying an 8-bit value by the nearest f32 reciprocal of 255.
+const readPaint=wgslFn(`
+fn readPaint(alpha: f32) -> vec2f {
+  let bits = u32(round(alpha * 65535.0));
+  let b = vec2f(f32(bits & 255u), f32(bits >> 8u));
+  return (b + b / 255.0) / 256.0;
+}`)
 
 export async function loadProbes(future=false) {
   const response=await fetch(import.meta.env.BASE_URL+(future?'afterlight.bin':'daylight.bin'))
@@ -319,8 +328,9 @@ export class StationNodeMaterial extends MeshStandardNodeMaterial {
 
   setupVariants(builder:any){
     const {finish,floor:isFloor,aged,moving,weather,organic,abrasions,aggregate,packedRoughness}=this.opts
-    const roughVar=(finish==='paint'?uv().x:packedRoughness&&this.sampledMap?matRef('roughness','float').mul(this.sampledMap.a):materialRoughness).toVar()
-    const metalVar=(finish==='paint'?uv().y:materialMetalness).toVar()
+    const paint=finish==='paint'?varying(readPaint(attribute('color','vec4').w) as Node<'vec2'>):null
+    const roughVar=(paint?paint.x:packedRoughness&&this.sampledMap?matRef('roughness','float').mul(this.sampledMap.a):materialRoughness).toVar()
+    const metalVar=(paint?paint.y:materialMetalness).toVar()
     this.pavingSlope=null
     this.agedRelief=null
 

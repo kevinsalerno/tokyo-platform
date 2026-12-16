@@ -41,7 +41,8 @@ function geometryOf(group:T.Group,future:boolean) {
       c.fromBufferAttribute(pos,ix?.getX(k+2)??k+2)
       if(p.subVectors(b,a).cross(q.subVectors(c,a)).lengthSq()<(em ? .0000003 : .000016)) continue
       albedo.copy(tint)
-      if(painted)albedo.multiplyScalar(1-.052*g.attributes.uv.getY(j))
+      // Paint stores its UNORM8 metalness in the high byte of color.w.
+      if(painted)albedo.multiplyScalar(1-.052*((col.array[4*j+3]>>>8)/255))
       if(col)albedo.multiply(new T.Color().fromBufferAttribute(col,j))
       positions.push(a.x,a.y,a.z,b.x,b.y,b.z,c.x,c.y,c.z)
       for(let i=0;i<3;i++)finishes.push(albedo.r,albedo.g,albedo.b,em)

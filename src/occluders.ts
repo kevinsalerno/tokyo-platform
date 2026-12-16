@@ -57,7 +57,9 @@ export function leafCoverage(root:T.Group, meshes:T.Mesh[]){
     const depth=new T.Mesh(mesh.geometry,cut)
     depth.visible=false
     depth.frustumCulled=false
-    depth.renderOrder=4
+    // Prime the leaf silhouettes immediately after the solid occluders.
+    // The ground, buildings and river plants behind them can skip lighting.
+    depth.renderOrder=-6
     depth.matrixAutoUpdate=false
     root.add(depth)
     pairs.push({mesh,depth})
