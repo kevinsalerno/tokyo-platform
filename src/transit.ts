@@ -17,6 +17,11 @@ export const transit={
   impactZ:0,
   future:false,
   manual:false,
+  // Set once the player is actually walking somewhere. Lingering on the
+  // platform still lets the train start the crossing, but a delivery run
+  // down the stairs is never interrupted halfway by the end of the world;
+  // T and ?year=2126 reach the ruins either way.
+  engaged:false,
   age:uniform(0),
   // Manual travel takes priority, including during a crossing. Travelling
   // back leaves the train timetable running without rearming the event.
@@ -36,10 +41,11 @@ export const transit={
     this.railSeconds=0
     this.triggered=false
     this.seconds=-1
+    this.engaged=false
     this.running=true
   },
   advance(dt:number,z:number) {
-    if(!this.triggered && this.running && nose.value>=z+6 && this.railSeconds>0) {
+    if(!this.triggered && !this.engaged && this.running && nose.value>=z+6 && this.railSeconds>0) {
       this.seconds=0
       this.impactZ=z
       this.triggered=true

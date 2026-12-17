@@ -124,12 +124,12 @@ function stairwell(root:T.Group) {
       c.fillRect(x*128+1,y*64+1,126,62)
     }
   },.25)
-  box(root,wall,0,-1.94,-19.5,2,3.8,.25)
+  // Only the header survives above the half landing. The shaft below it is
+  // the real way down now, so the tiled wall carries the exit sign over an
+  // opening instead of closing the stairs off a flight early.
+  box(root,wall,0,-.88,-19.5,2,1.76,.25)
   box(root,oxide,0,-.676,-19.274,1.99,.148,.245)
   box(root,paint(0xf3edc6,.5,0,3),0,-.761,-19.224,1.8,.075,.125)
-  for(let i=0;i<5;i++) {
-    box(root,steel,0,-3.448+i*.068,-19.299,1.91,.027,.16)
-  }
   for(const s of [-1,1]) {
     box(root,ledge,s*1,-1.31,-15.82,.1,4.38,7.72)
     for(let i=0;i<13;i++) {
@@ -150,7 +150,10 @@ function stairwell(root:T.Group) {
   }
   box(root,ledge,0,.49,-19.72,2.12,1,.12)
   box(root,steel,0,1,-19.72,2.19,.068,.157)
-  block(0,-15.85,2.12,7.95)
+  // The balustrades, not the whole shaft. The mouth of the stairs at
+  // z=-12 stays open, which is the only way off the platform on foot.
+  for(const s of [-1,1])block(s*1.02,-15.82,.16,7.72)
+  block(0,-19.72,2.2,.16)
   const exit=label(1024,256,c=>{
     c.fillStyle='#fbbd00'
     c.fillRect(0,0,1024,256)
