@@ -155,7 +155,12 @@ export function createShallowsTSL(inp:WaterPassInputs){
     const stairs=loc.x.lessThan(.96).and(hit.z.lessThan(-12)).and(hit.z.greaterThan(-19.5))
     const inChannel=loc.x.lessThan(8.35).and(loc.y.lessThan(177)).and(loc.x.greaterThan(4.25).or(loc.y.greaterThan(54)).or(stairs))
     const inPuddle=bottom.y.lessThan(level).and(bottom.y.greaterThan(-.014)).and(loc.x.lessThan(4.25)).and(loc.y.lessThan(54))
-    const wet=select(flooded,select(inChannel,float(1),float(0)),select(inPuddle,smoothstep(-.018,.026,puddleMargin),float(0))).toVar()
+    // The pass traces down from the eye, so it only means anything above
+    // the water. Down in the concourse or out on the street the flooded
+    // tracks are overhead, and tracing anyway paints a ribbon of water
+    // across the road at waist height.
+    const above=eye.y.greaterThan(level)
+    const wet=select(above,select(flooded,select(inChannel,float(1),float(0)),select(inPuddle,smoothstep(-.018,.026,puddleMargin),float(0))),float(0)).toVar()
 
     // Compute refracted UV before contact AO so every pixel runs contact() once
     // in a unified, non-divergent path instead of three separate branch copies.

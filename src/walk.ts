@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { obstacles } from './parts'
+import { constrainPlayer, floorHeight, type Area } from './navigation'
 import { Soundscape } from './audio'
 import { waterMargin, splash } from './waterline'
 import { transit, tremor, reveal, collapse } from './transit'
@@ -7,21 +7,6 @@ import type { stationUI } from './ui'
 
 const {damp,clamp}=T.MathUtils
 const start={x:2.36,z:10.26,yaw:.046,pitch:-.036}
-
-function constrain(p:T.Vector2) {
-  const r=.248
-  p.x=clamp(p.x,-3.433,3.433)
-  p.y=clamp(p.y,-53.34,53.34)
-  for(const {x,z,w,d} of obstacles){
-    const dx=p.x-clamp(p.x,x-w,x+w)
-    const dz=p.y-clamp(p.y,z-d,z+d)
-    const dist=dx*dx+dz*dz
-    if(dist>=r*r || dist===0) continue
-    const push=r/Math.sqrt(dist)-1
-    p.x+=dx*push
-    p.y+=dz*push
-  }
-}
 
 export function walker(canvas:HTMLCanvasElement, camera:T.PerspectiveCamera, ui:ReturnType<typeof stationUI>) {
   const pos=new T.Vector2(start.x,start.z)
@@ -38,6 +23,9 @@ export function walker(canvas:HTMLCanvasElement, camera:T.PerspectiveCamera, ui:
   let stickPointerId:number|null=null, stickX=0, stickY=0
   let turnFrom:number|undefined
   let tiltFrom=0, manual=false
+  let area:Area='platform'
+  let frozen=false, walked=0
+  let onRestart:(()=>void)|undefined
   const stick=document.getElementById('stick')
   const stickKnob=document.getElementById('stickKnob')
   const btnCrouch=document.getElementById('btnCrouch')
@@ -68,6 +56,7 @@ export function walker(canvas:HTMLCanvasElement, camera:T.PerspectiveCamera, ui:
     }
   }
   function move(dx:number,dy:number) {
+    if(frozen)return
     if(transit.seconds>=0 && (dx||dy))manual=true
     aim-=clamp(dx,-350,350)*.00192
     tilt=clamp(tilt-clamp(dy,-350,350)*.00192,-1.42,1.42)
@@ -92,20 +81,23 @@ export function walker(canvas:HTMLCanvasElement, camera:T.PerspectiveCamera, ui:
     height=1.564
     roll=cycle=weight=crouch=0
     crouchToggle=false
+    area='platform'
+    walked=0
     btnCrouch?.setAttribute('aria-pressed','false')
     transit.restart()
     ui.resetCrossing()
     begin()
     clear()
+    onRestart?.()
   }
   document.addEventListener('pointerlockchange',()=>{
     clear()
-    help(!locked())
+    help(!locked() && !frozen)
   })
   window.addEventListener('blur',()=>{clear();audio.pause()})
   window.addEventListener('focus',()=>{if(transit.running)audio.start()})
   canvas.addEventListener('pointerdown',event=>{
-    if(!document.body.classList.contains('ready'))return
+    if(frozen || !document.body.classList.contains('ready'))return
     if(event.pointerType==='touch'){
       begin()
       if(lookPointerId===null){
@@ -142,7 +134,7 @@ export function walker(canvas:HTMLCanvasElement, camera:T.PerspectiveCamera, ui:
 
   if(stick){
     stick.addEventListener('pointerdown',event=>{
-      if(!document.body.classList.contains('ready') || stickPointerId!==null)return
+      if(frozen || !document.body.classList.contains('ready') || stickPointerId!==null)return
       event.stopPropagation()
       begin()
       stickPointerId=event.pointerId
@@ -167,6 +159,7 @@ export function walker(canvas:HTMLCanvasElement, camera:T.PerspectiveCamera, ui:
     if(locked()||dragging)move(e.movementX,e.movementY)
   })
   function cross(){
+    if(frozen)return
     ui.acknowledgeTravel()
     begin()
     transit.travel()
@@ -186,6 +179,7 @@ export function walker(canvas:HTMLCanvasElement, camera:T.PerspectiveCamera, ui:
   btnRestart?.addEventListener('click',restart)
   window.addEventListener('keydown',e=>{
     if(e.metaKey||e.ctrlKey||e.altKey||e.repeat||!document.body.classList.contains('ready'))return
+    if(frozen && !['KeyM','KeyP','KeyR'].includes(e.code))return
     if(e.code==='KeyF'){ui.toggleReflections();return}
     if(e.code==='KeyH'){document.body.classList.toggle('help'); return}
     if(e.code==='KeyM'){const muted=audio.toggle();btnMute?.setAttribute('aria-pressed',String(muted));return}
@@ -200,7 +194,11 @@ export function walker(canvas:HTMLCanvasElement, camera:T.PerspectiveCamera, ui:
   })
   window.addEventListener('keyup',e=>keys.delete(e.code))
   const down=(code:string)=>Number(keys.has(code))
-  return (dt:number,t:number)=>{
+  function update(dt:number,t:number){
+    if(frozen){
+      audio.position(pos.x,pos.y,yaw)
+      return 0
+    }
     const time=transit.seconds
     if(time<0){
       manual=false
@@ -234,8 +232,10 @@ export function walker(canvas:HTMLCanvasElement, camera:T.PerspectiveCamera, ui:
     velocity.lerp(target,1-Math.exp(-dt*(target.lengthSq()?10:14)))
     last.copy(pos)
     pos.addScaledVector(velocity,dt)
-    constrain(pos)
+    area=constrainPlayer(pos,area)
     const traveled=pos.distanceTo(last)
+    walked+=traveled
+    if(walked>.35)transit.engaged=true
     const speed=traveled/Math.max(.0001,dt)
     const stride=.632+.086*speed
     const old=Math.floor(cycle/Math.PI)
@@ -243,9 +243,10 @@ export function walker(canvas:HTMLCanvasElement, camera:T.PerspectiveCamera, ui:
     if(Math.floor(cycle/Math.PI)!==old){
       const side=old%2?.111:-.111
       const x=pos.x+side*cos-.17*sin,z=pos.y-side*sin-.17*cos
-      const wet=transit.age.value>.5?T.MathUtils.smoothstep(waterMargin(x,z),0,.21):0
+      const wet=area==='platform' && transit.age.value>.5
+        ? T.MathUtils.smoothstep(waterMargin(x,z),0,.21) : 0
       if(wet>0)splash(x,z,t)
-      audio.step(speed,Math.abs(pos.x)>2.95,wet,side)
+      audio.step(speed,area!=='platform' || Math.abs(pos.x)>2.95,wet,side)
     }
     audio.position(pos.x,pos.y,yaw)
     weight=damp(weight,clamp(speed/1.67,0,1.39),12,dt)
@@ -253,7 +254,8 @@ export function walker(canvas:HTMLCanvasElement, camera:T.PerspectiveCamera, ui:
     const bob=-Math.cos(cycle*2)
     const sway=weight*.04*shift+.002*Math.sin(t*1.4)
     const breath=.0039*Math.sin(t*1.74)
-    const y=1.563-.603*crouch+weight*(bob*.026+Math.sin(cycle*4)*.004)+breath
+    const floor=floorHeight(area,pos.y)
+    const y=floor+1.563-.603*crouch+weight*(bob*.026+Math.sin(cycle*4)*.004)+breath
     height=damp(height,y,39,dt)
     roll=damp(roll,clamp((yaw-aim)*.087,-.048,.048)-.013*strafe-.014*weight*shift,12,dt)
     camera.rotation.set(pitch+weight*(bob*.005+.0037*Math.sin(cycle*4))+breath*.41,
@@ -268,5 +270,31 @@ export function walker(canvas:HTMLCanvasElement, camera:T.PerspectiveCamera, ui:
       camera.position.y+=.058*kick
     }
     return weight
+  }
+  return {
+    update,
+    // x is east, y is the model's z. The delivery task reads this every
+    // frame, so hand out the live vector rather than a copy.
+    pos,
+    area:()=>area,
+    facing:()=>({yaw,pitch}),
+    begin,
+    restart,
+    bindRestart(handler:()=>void){onRestart=handler},
+    freeze(value:boolean){
+      frozen=value
+      if(value){clear();help(false)}
+    },
+    // Drop the player onto a surface facing a given way, used when the
+    // mounting sequence hands control back beside the bicycle.
+    place(x:number,z:number,surface:Area,faceYaw:number,facePitch=-.04){
+      pos.set(x,z)
+      area=surface
+      aim=yaw=faceYaw
+      tilt=pitch=facePitch
+      height=floorHeight(surface,z)+1.563
+      roll=weight=0
+      clear()
+    },
   }
 }

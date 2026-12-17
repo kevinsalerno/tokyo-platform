@@ -4,6 +4,7 @@ import { buildDeck } from './deck'
 import { buildStation } from './station'
 import { buildRails } from './rails'
 import { buildCity } from './city'
+import { buildExitRoute } from './concourse'
 import { batchScene } from './batch'
 import { afterCity } from './afterCity'
 import { afterStation } from './afterStation'
@@ -23,6 +24,8 @@ export async function buildModel() {
   await yieldPage()
   await buildCity(raw)
   await buildStation(raw,local)
+  await yieldPage()
+  await buildExitRoute(raw)
   return raw
 }
 

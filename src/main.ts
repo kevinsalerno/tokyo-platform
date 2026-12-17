@@ -15,6 +15,7 @@ import { perfMonitor } from './perf'
 import { lightMaterials, loadProbes } from './materials'
 import { optics } from './optics'
 import { walker } from './walk'
+import { createDelivery } from './delivery'
 import { passingTrain } from './train'
 import { dust } from './dust'
 import { windfall } from './windfall'
@@ -100,6 +101,11 @@ async function boot() {
   lightMaterials(model,probes)
   lightMaterials(ruins,afterlight,false,weather)
   scene.add(model)
+  // The delivery bicycle joins the present-day scene before the shadow
+  // and reflection captures, so it sits in the same evening light.
+  const delivery=createDelivery(camera)
+  lightMaterials(delivery.group,probes)
+  scene.add(delivery.group)
   const later=new T.Scene()
   later.add(ruins)
   ui.progress(58)
@@ -124,6 +130,7 @@ async function boot() {
   ui.bindPerf(()=>perf.toggle())
   ui.syncPerf(showPerf)
   const walk=walker(canvas,camera,ui)
+  delivery.bind(walk,canvas)
   if(startInFuture){
     transit.travel()
     transit.age.value=1
@@ -142,7 +149,7 @@ async function boot() {
   layout()
   // Compile both sets of shaders and allocate the transition targets before
   // the first crossing, while the loading sign still covers the canvas.
-  walk(0,0)
+  walk.update(0,0)
   ui.progress(90)
   await film.prepare(i=>ui.progress(91+2*i))
   releaseUploadedCpuMemory(
@@ -178,7 +185,8 @@ async function boot() {
       leaves(elapsed)
       fish(elapsed)
     }
-    const speed=walk(dt,elapsed)
+    const speed=walk.update(dt,elapsed)
+    delivery.update(dt)
     perf.setFuture(transit.age.value>=.5)
     perf.begin(now)
     film.draw(elapsed,speed)

@@ -44,7 +44,7 @@ function leaves(rand: Random) {
   return m
 }
 
-function avenue(scene: Group, rand: Random) {
+export function avenue(scene: Group, rand: Random) {
   const branch = paint(0x45372a, .82)
   const crown = leaves(rand)
   const plane = new PlaneGeometry()
@@ -83,6 +83,9 @@ function distribution(scene: Group, x: number, rand: Random) {
   ]
   let last: { z: number, h: number } | undefined
   for (let z = -108; z < 130; z += 22 + rand() * 6) {
+    // Cables run underground where the forecourt opens in front of the
+    // north exit, so no pole stands in the bicycle parking.
+    if (x > 0 && z > -40 && z < -22) continue
     const h = 5.4 + rand() * 1.7
     const near = Math.abs(z) < 82
     rod(scene, pole, x, -7.5, z, x, h + .4, z, .148, 9)
@@ -239,8 +242,13 @@ export function streets(scene: Group, rand: Random) {
     viaduct(scene, outer)
     distribution(scene, outer + side * 2, rand)
     for (const lane of [-1, 1]) {
-      box(scene, curb, center + lane * 4.1, -7.443, 0, 1.44, .14, 278)
-      box(scene, ivory, center + lane * 3.05, -7.485, 0, .132, .02, 278)
+      // The north forecourt takes the parking lane in front of the exit,
+      // so the station-side kerb and its line stop either side of it.
+      const spans = side === 1 && lane === -1 ? [[-139,-38],[-24,139]] : [[-139,139]]
+      for (const [from,to] of spans) {
+        box(scene, curb, center + lane * 4.1, -7.443, (from+to)/2, 1.44, .14, to-from)
+        box(scene, ivory, center + lane * 3.05, -7.485, (from+to)/2, .132, .02, to-from)
+      }
     }
     for (let z = -117; z < 120; z += 9) box(scene, ivory, center, -7.48, z, .14, .025, 4.43)
     for (const z of [-50, -11, 39]) {
